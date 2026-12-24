@@ -28,6 +28,12 @@ Firestore REST(테스트 모드, 인증 없음)로 읽고,
               ledger_private/dohyeob 의 pin 값을 바꾼다.
   reset-wife-pin
               ledger_shared/main 의 아내 PIN 해시(wifePinHash 등)를 제거해 '처음 설정' 상태로 되돌린다.
+  update-stocks
+              네이버 금융 일봉 종가로 stockChart(매수 시점=평단가 0% 대비
+              포스코퓨처엠·ETF·연금 6종 수익률, 최근 150거래일)를 다시 만들고,
+              같은 종가로 자산 평가액(포스코퓨처엠 179주·DC형·연저펀·ISA·집 자금·전체 자산)을
+              한 번에 갱신한다. 장 마감(15:35) 전에는 오늘 장중 행을 제외하고
+              마지막 종가까지로 계산한다.
 
 공통 옵션
   --doc shared|dohyeob   대상 문서 (기본 shared). set/patch/upload 에서 사용.
@@ -53,6 +59,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -72,6 +79,30 @@ DOC_TITLES = {
 BASE = f"https://firestore.googleapis.com/v1/projects/{PROJECT_ID}/databases/{DATABASE}/documents"
 DOC_PREFIX = f"projects/{PROJECT_ID}/databases/{DATABASE}/documents/"
 WIFE_PIN_FIELDS = ["wifePinHash", "wifePinSalt", "wifePinAlgo", "wifePinSetAt"]
+
+# ---------------------------------------------------------------------------
+# 보유 주식·ETF (ledger_quick.py update-stocks 전용 설정)
+#   평단가 = 2026-11-20 NH 실계좌 캡처 기준. 수량은 2026-12-03 포스코퓨처엠
+#   70주 익절 이후 잔고 기준(179주). ETF 6종은 전부 절세·연금 계좌에 있다.
+#   bucket: dc = DC형 퇴직연금, isa = 연저펀·ISA(100세연금저축 + 중개형 ISA)
+#   TIGER 미국나스닥100 27주는 DC형 25주 + 연금저축 2주로 나뉘어 있다.
+# ---------------------------------------------------------------------------
+STOCK_TRADING_DAYS = 150
+STOCK_NAVER_COUNT = 220
+STOCK_AFTER_CLOSE_HHMM = (15, 35)
+STOCK_POSCO = {"code": "003670", "name": "포스코퓨처엠", "qty": 179, "avg": 101800}
+STOCK_ETFS = [
+    {"code": "360750", "name": "TIGER 미국S&P500", "qty": 244, "avg": 25882, "bucket": "isa"},
+    {"code": "133690", "name": "TIGER 미국나스닥100", "qty": 25, "avg": 194358, "bucket": "dc"},
+    {"code": "133690", "name": "TIGER 미국나스닥100", "qty": 2, "avg": 194358, "bucket": "isa"},
+    {"code": "0082V0", "name": "KODEX TDF2060액티브", "qty": 408, "avg": 12325, "bucket": "dc"},
+    {"code": "0041E0", "name": "KODEX 미국S&P500액티브", "qty": 250, "avg": 17522, "bucket": "dc"},
+    {"code": "0072R0", "name": "TIGER KRX금현물", "qty": 55, "avg": 12023, "bucket": "isa"},
+    {"code": "476760", "name": "ACE 미국30년국채액티브", "qty": 20, "avg": 8540, "bucket": "isa"},
+]
+# DC형·ISA 계좌 안 미투자 현금성자산 (2026-11-20 캡처 · 12-08 확인)
+STOCK_BUCKET_CASH = {"dc": 1954109, "isa": 280000}
+STOCK_ETF_NAME = "ETF·연금 6종"
 
 
 class UserError(Exception):
@@ -476,6 +507,127 @@ def cmd_reset_wife_pin(args):
 
 
 # ---------------------------------------------------------------------------
+# update-stocks — 네이버 금융 일봉 종가 → stockChart + 자산 평가액
+# ---------------------------------------------------------------------------
+def naver_daily_closes(code: str, count: int = STOCK_NAVER_COUNT) -> dict[str, float]:
+    """네이버 금융 일봉(fchart) 종가. 반환 키는 `YYYY-MM-DD`, 값은 종가(원)."""
+    url = f"https://fchart.stock.naver.com/sise.nhn?symbol={urllib.parse.quote(code)}&timeframe=day&count={count}&requestType=0"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=20) as res:
+        xml_text = res.read().decode("euc-kr", errors="replace")
+    root = ET.fromstring(xml_text)
+    out: dict[str, float] = {}
+    for item in root.findall(".//item"):
+        parts = str(item.attrib.get("data") or "").split("|")
+        if len(parts) < 5 or len(parts[0]) < 8:
+            continue
+        d = f"{parts[0][0:4]}-{parts[0][4:6]}-{parts[0][6:8]}"
+        out[d] = float(parts[4])
+    if not out:
+        raise RuntimeError(f"네이버 금융 일봉을 읽지 못했습니다: {code}")
+    return out
+
+
+def build_stock_chart(closes_by_code: dict[str, dict[str, float]], now: datetime) -> dict:
+    """공통 거래일 최근 150일의 평단가 0% 대비 수익률(%) 시리즈를 만든다."""
+    drop_today = None
+    if (now.hour, now.minute) < STOCK_AFTER_CLOSE_HHMM:
+        drop_today = now.strftime("%Y-%m-%d")  # 15:35 전에는 오늘 장중 행을 종가로 쓰지 않는다
+    codes = [STOCK_POSCO["code"]] + [e["code"] for e in STOCK_ETFS]
+    date_sets = []
+    for c in dict.fromkeys(codes):
+        date_sets.append({d for d in closes_by_code[c] if d != drop_today})
+    common = sorted(set.intersection(*date_sets))
+    if len(common) < 30:
+        raise RuntimeError(f"공통 거래일이 너무 적습니다({len(common)}일) — 시간을 두고 다시 시도하세요.")
+    dates = common[-STOCK_TRADING_DAYS:]
+    posco_avg = float(STOCK_POSCO["avg"])
+    posco = [round((closes_by_code[STOCK_POSCO["code"]][d] / posco_avg - 1.0) * 100.0, 2) for d in dates]
+    etf_cost = sum(float(e["qty"]) * float(e["avg"]) for e in STOCK_ETFS)
+    etf = []
+    for d in dates:
+        val = sum(closes_by_code[e["code"]][d] * float(e["qty"]) for e in STOCK_ETFS)
+        etf.append(round((val / etf_cost - 1.0) * 100.0, 2))
+    return {
+        "asOf": dates[-1],
+        "startDate": dates[0],
+        "endDate": dates[-1],
+        "source": "네이버 금융 일봉 종가",
+        "names": {"posco": STOCK_POSCO["name"], "etf": STOCK_ETF_NAME},
+        "dates": dates,
+        "posco": posco,
+        "etf": etf,
+        "latest": {"posco": posco[-1], "etf": etf[-1]},
+    }
+
+
+def stock_valuation(closes_by_code: dict[str, dict[str, float]], date: str) -> dict:
+    posco_val = int(round(closes_by_code[STOCK_POSCO["code"]][date] * STOCK_POSCO["qty"]))
+    bucket = {"dc": 0.0, "isa": 0.0}
+    for e in STOCK_ETFS:
+        bucket[e["bucket"]] += closes_by_code[e["code"]][date] * float(e["qty"])
+    etf_total = int(round(bucket["dc"] + bucket["isa"]))
+    return {
+        "stock": posco_val,
+        "dc": int(round(bucket["dc"] + STOCK_BUCKET_CASH["dc"])),
+        "isa": int(round(bucket["isa"] + STOCK_BUCKET_CASH["isa"])),
+        "etf_total": etf_total,
+        "posco_close": closes_by_code[STOCK_POSCO["code"]][date],
+    }
+
+
+def cmd_update_stocks(args):
+    doc = fetch_doc("shared")
+    if doc is None:
+        raise UserError("ledger_shared/main 문서가 없습니다.")
+    data = doc["data"]
+    assets = data.get("assets") or {}
+    items = copy.deepcopy(assets.get("items") or [])
+    groups = copy.deepcopy(assets.get("groups") or [])
+    accounts = copy.deepcopy(data.get("accounts") or [])
+    item_by_key = {str(it.get("key")): it for it in items}
+    group_by_key = {str(g.get("key")): g for g in groups}
+    acct_by_key = {str(a.get("key")): a for a in accounts}
+    for k in ("stock", "dc", "isa"):
+        if k not in item_by_key or k not in acct_by_key:
+            raise UserError(f"assets.items/accounts 에 '{k}' 항목이 없어 자산 평가액을 갱신할 수 없습니다.")
+    if "housing" not in group_by_key or "retirement" not in group_by_key:
+        raise UserError("assets.groups 에 'housing'/'retirement' 그룹이 없습니다.")
+
+    now = datetime.now(KST)
+    codes = list(dict.fromkeys([STOCK_POSCO["code"]] + [e["code"] for e in STOCK_ETFS]))
+    closes = {c: naver_daily_closes(c) for c in codes}
+    chart = build_stock_chart(closes, now)
+    val = stock_valuation(closes, chart["asOf"])
+
+    item_by_key["stock"]["amount"] = val["stock"]
+    item_by_key["dc"]["amount"] = val["dc"]
+    item_by_key["isa"]["amount"] = val["isa"]
+    housing_amt = sum(int(round(float(it.get("amount") or 0))) for it in items if str(it.get("key")) not in ("dc", "isa"))
+    retirement_amt = val["dc"] + val["isa"]
+    group_by_key["housing"]["amount"] = housing_amt
+    group_by_key["retirement"]["amount"] = retirement_amt
+    total = housing_amt + retirement_amt
+    for k in ("stock", "dc", "isa"):
+        acct_by_key[k]["amount"] = item_by_key[k]["amount"]
+
+    updates = {
+        "stockChart": chart,
+        "assets.items": items,
+        "assets.groups": groups,
+        "assets.total": total,
+        "accounts": accounts,
+        "housing.current": housing_amt,
+    }
+    print(f"기준일 {chart['asOf']} 종가 (거래일 {len(chart['dates'])}일 · {chart['startDate']} ~ {chart['asOf']})")
+    print(f"포스코퓨처엠 {val['posco_close']:,.0f}원 × {STOCK_POSCO['qty']}주 = {val['stock']:,}원 · 평단가 대비 {chart['latest']['posco']:+.2f}%")
+    print(f"ETF·연금 6종 평가 {val['etf_total']:,}원 · 평단가 대비 {chart['latest']['etf']:+.2f}% "
+          f"(DC형 {val['dc']:,} + 연금·ISA {val['isa']:,})")
+    print(f"집 자금 {housing_amt:,}원 · 전체 자산 {total:,}원")
+    return apply_path_updates(args, updates, f"update-stocks {chart['asOf']}")
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 def build_parser():
@@ -539,6 +691,10 @@ def build_parser():
     rw = sub.add_parser("reset-wife-pin", help="아내 PIN 해시 제거 (처음 설정 상태로)")
     rw.add_argument("--dry-run", action="store_true", default=argparse.SUPPRESS)
     rw.set_defaults(func=cmd_reset_wife_pin)
+
+    us = sub.add_parser("update-stocks", help="네이버 금융 종가로 stockChart + 자산 평가액 갱신")
+    us.add_argument("--dry-run", action="store_true", default=argparse.SUPPRESS)
+    us.set_defaults(func=cmd_update_stocks)
 
     return p
 

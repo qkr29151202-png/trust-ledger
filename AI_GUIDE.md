@@ -1,4 +1,4 @@
-# 신뢰의 가계부 — AI 가이드 (v1)
+# 신뢰의 가계부 — AI 가이드 (v2)
 
 이 문서는 **신뢰의 가계부**(`https://qkr29151202-png.github.io/trust-ledger/`)의 Firestore 구조와 데이터 반영 규격이다.
 다른 피클이 채팅·엑셀·캡처의 숫자를 앱에 반영할 때 먼저 읽는다. 구조가 바뀌면 `index.html` 의 `ai-guide-version` 을 올린다.
@@ -39,8 +39,8 @@
 | `meta.householdIncome` | number(원) | 부부 실수령 합계 — 고정지출 비율 계산 |
 | `meta.savingsTarget` | number(원) | 월 목표 저축 |
 | `meta.variableBudget` | number(원) | 공동 변동지출 월 한도 |
-| `meta.periodNote` | string | 상단 부제 (예: `12/1~23 원장 기준 · 12/24 확정 분류 반영`) |
-| `meta.note` | string | 상단 안내 배너 문구 |
+| `meta.periodNote` | string | 헤더 서브타이틀 꼬리 (예: `12/1~23 원장 기준 · 12/24 확정 분류 반영`). 앱은 `원장 기준` 구간을 빼고 `YYYY년 M월 D일 (요일) 기준 · 뱅크샐러드 원장 기준 · 나머지` 로 표시한다 |
+| `meta.note` | string | 구 안내 배너 문구 — 현재 화면에는 표시하지 않는다(배너 제거) |
 | `jointVariable.budget` | number(원) | 공동 변동지출 한도 |
 | `jointVariable.used` | number(원) | 누적 사용액 |
 | `jointVariable.day` | number | 누적이 반영된 마지막 일(예: 23) |
@@ -67,6 +67,7 @@
 | `accounts[]` | 아래 참고 | 계좌별 잔고·예금 만기 카드 |
 | `guide[]` | string[] | 공동 지출 가이드 (아내 모드에도 보임) |
 | `transactions[]` | `{id, date, where, category, amount, note?}` | 주요 지출 내역(최신순). `add-tx`로 1건 추가 |
+| `stockChart` | map | 매수 시점(평단가 0%) 대비 보유 주식·ETF 누적 수익률 추이 — `update-stocks`가 네이버 금융 일봉 종가로 생성. 아래 참고 |
 | `wifePinAlgo/Salt/Hash/SetAt` | string | 아내 PIN 해시. **앱이 직접 쓴다. 손으로 넣지 않는다** (없으면 "처음 설정" 상태) |
 
 `accounts[]` 항목
@@ -81,6 +82,21 @@
 | `interestPreTax`, `interestAfterTax` | 만기 예상 이자(원). 세후는 이자소득세 15.4% 적용값이 기본 |
 
 `assets.items` 의 `예금·파킹` 항목 합계는 `accounts` 중 `group: "savings"` 합계와 같아야 한다. `assets.items` 합계·`assets.groups` 합계·`assets.total` 도 서로 같아야 한다.
+
+`stockChart` 항목 (`update-stocks` 명령이 생성·갱신)
+
+| 필드 | 설명 |
+|---|---|
+| `asOf` | 마지막 종가 거래일 `YYYY-MM-DD` |
+| `startDate`, `endDate` | 시리즈 시작·끝 거래일 (최근 150거래일) |
+| `source` | `네이버 금융 일봉 종가` |
+| `names.posco`, `names.etf` | 범례 이름 (`포스코퓨처엠`, `ETF·연금 6종`) |
+| `dates[]` | 거래일 배열 `YYYY-MM-DD` (길이 150) |
+| `posco[]` | 포스코퓨처엠 평단가(101,800원) 0% 대비 수익률 % (소수 2자리) |
+| `etf[]` | ETF·연금 6종 평단가 합산 0% 대비 수익률 % (소수 2자리, 평단가 가중 합산) |
+| `latest` | `{posco, etf}` 마지막 수익률 % |
+
+`index.html` 의 🏠 집·자산 탭 `📈 매수 시점 대비 주식 수익률 추이` 카드가 이 필드만 읽어 차트를 그린다(기간 칩 전체·3개월·1개월, 0% 점선, 터치·호버 툴팁). `stockChart` 에 계좌번호·수량·금액은 넣지 않는다.
 
 ### 2.2 `ledger_private/dohyeob`
 
@@ -133,12 +149,17 @@ python3 scripts/ledger_quick.py reset-wife-pin
 
 # 문서 전체 교체 (초기 시드 · 복구용. 평소에는 쓰지 않는다)
 python3 scripts/ledger_quick.py upload --doc shared --file seed.json
+
+# 장 마감(15:40) 후: 네이버 일봉 종가로 주식 차트 + 자산 평가액 한 번에 갱신
+python3 scripts/ledger_quick.py update-stocks --dry-run
+python3 scripts/ledger_quick.py update-stocks
 ```
 
 - `--dry-run` 을 붙이면 조회·계획만 출력하고 쓰지 않는다.
 - 쓰기는 `updateMask` + `currentDocument.updateTime` 선조건으로만 하며, 커밋 뒤 재조회로 각 경로를 검증해 `검증 ✓` 를 출력한다. `✗` 가 나오면 재조회 값을 확인한다.
 - `del-tx` 는 **정확히 1건**과 일치할 때만 삭제한다(0건·2건 이상은 후보 목록을 출력하고 종료 코드 2).
 - `set` 의 값 예: 숫자 `412300` · 문자열 `'"2027-01-16"'` · 불리언 `true` · 배열 `[1,2,3]` · 객체 `{"name":"월세","amount":1000000}`.
+- `update-stocks` 는 보유 7종목(포스코퓨처엠 `003670` 179주 평단 101,800원 + ETF 6종)의 네이버 금융 일봉(`fchart.stock.naver.com`) 종가를 읽어 ① `stockChart` (최근 150거래일, 평단가 0% 대비 수익률 %) ② `assets.items` 의 `stock`·`dc`·`isa` 평가액, `assets.groups`(`housing`/`retirement`), `assets.total`, `accounts` 의 같은 계좌, `housing.current`(집 자금) 를 한 커밋으로 갱신한다. **15:35 KST 이전에 돌리면 오늘 장중 행은 제외**하고 마지막 종가까지로 계산한다(휴장일은 자동으로 직전 거래일). 보유 수량·평단가·계좌 배분 설정은 `ledger_quick.py` 상단 `STOCK_*` 상수에 있다.
 
 ## 4. 반영 후 체크리스트
 

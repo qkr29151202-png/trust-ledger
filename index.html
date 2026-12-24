@@ -16,7 +16,7 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" crossorigin="anonymous">
 <!-- AI Assistant Guide (v1): Firestore 스키마·ledger_quick.py 사용법은 https://qkr29151202-png.github.io/trust-ledger/AI_GUIDE.md 를 먼저 읽으세요. -->
 <meta name="ai-guide" content="https://qkr29151202-png.github.io/trust-ledger/AI_GUIDE.md">
-<meta name="ai-guide-version" content="v1">
+<meta name="ai-guide-version" content="v2">
 <title>신뢰의 가계부</title>
 <style>
   /* ============================================================
@@ -195,11 +195,6 @@
 
   /* ---------- main / cards ---------- */
   .app-main { max-width: 720px; margin: 0 auto; padding: 10px 14px 20px; display: flex; flex-direction: column; gap: 12px; }
-  .banner-note {
-    display: flex; align-items: center; gap: 6px;
-    background: var(--blue-soft); border: 1px solid var(--line); border-radius: 14px;
-    padding: 10px 12px; font-size: 12px; font-weight: 700; color: var(--blue);
-  }
   .error-banner {
     max-width: 720px; margin: 10px auto 0; padding: 10px 14px; border-radius: 14px;
     background: var(--over-soft); color: var(--over); font-size: 12.5px; font-weight: 800;
@@ -264,6 +259,19 @@
   .chart-svg .need-line { stroke: #F97316; stroke-width: 2; stroke-dasharray: 5 4; fill: none; }
   .chart-svg .cur-line { stroke: #14B8A6; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; fill: none; }
   .chart-svg .cur-dot { fill: #14B8A6; stroke: var(--card); stroke-width: 2; }
+  .chart-svg .stock-line { fill: none; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+  .chart-svg .stock-zero { stroke: var(--faint); stroke-width: 1.4; stroke-dasharray: 5 4; }
+  .chart-svg .zero-lbl { fill: var(--quiet); paint-order: stroke; stroke: var(--card); stroke-width: 4px; stroke-linejoin: round; }
+  .chart-svg .stock-cross { stroke: var(--faint); stroke-width: 1; opacity: .6; }
+  .chart-svg .stock-hot { stroke: var(--card); stroke-width: 2; }
+  .range-chips { display: flex; gap: 6px; margin: 10px 0 2px; }
+  .range-chip {
+    height: 30px; padding: 0 13px; border-radius: 999px; border: 1px solid var(--line-strong);
+    background: transparent; color: var(--quiet); font-size: 12px; font-weight: 800; cursor: pointer;
+    transition: background .15s ease, color .15s ease;
+  }
+  .range-chip[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+  .chart-legend .lg-val { font-family: var(--font-num); font-weight: 900; margin-left: 3px; }
   .chart-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: 11.5px; color: var(--quiet); font-weight: 700; }
   .chart-legend span { display: inline-flex; align-items: center; }
   .chart-legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 5px; }
@@ -445,7 +453,7 @@
       <button id="setup-cancel" class="link-btn" type="button">돌아가기</button>
     </form>
 
-    <p class="lock-foot">피클이 만든 우리 집 가계부</p>
+    <p class="lock-foot" id="lock-foot">피클이 만든 우리 집 가계부</p>
   </div>
 </div>
 
@@ -468,7 +476,6 @@
   <div id="error-banner" class="error-banner" role="alert" hidden></div>
 
   <main class="app-main" id="app-main">
-    <div class="banner-note" id="banner-note" hidden></div>
     <section id="panel-summary" class="panel" hidden></section>
     <section id="panel-cards" class="panel" hidden></section>
     <section id="panel-assets" class="panel" hidden></section>
@@ -525,6 +532,7 @@
   var toastTimer = null;
   var donutSel = {};
   var donutState = {};
+  var stockRange = 'all';
 
   /* ---------- tiny helpers ---------- */
   function $(id) { return document.getElementById(id); }
@@ -807,6 +815,7 @@
       $('lock-sub').textContent = role === 'wife'
         ? '우리 집 가계부 · PIN을 입력하면 열려요'
         : '우리 집 자산·가계부 · PIN을 입력하면 열려요';
+      $('lock-foot').textContent = role === 'wife' ? '우리 집 가계부' : '피클이 만든 우리 집 가계부';
       $('pin-error').textContent = '';
       $('pin-input').value = '';
       hideSetup();
@@ -832,7 +841,6 @@
     busy = false;
     ['panel-summary', 'panel-cards', 'panel-assets', 'panel-allowance'].forEach(function (id) { $(id).innerHTML = ''; });
     $('error-banner').hidden = true;
-    $('banner-note').hidden = true;
     $('app-screen').hidden = true;
     $('lock-screen').hidden = false;
     $('pin-input').value = '';
@@ -1428,6 +1436,120 @@
     svg.addEventListener('pointerleave', hide);
   }
 
+  /* 매수 시점(평단가 0%) 대비 보유 주식·ETF 누적 수익률 추이 */
+  var STOCK_COLORS = { posco: '#2563EB', etf: '#F59E0B' };
+  var STOCK_RANGES = [['all', '전체'], ['3m', '3개월'], ['1m', '1개월']];
+
+  function fmtSignedPct(v, dec) {
+    var n = Number(v) || 0;
+    var d = (dec == null) ? 1 : dec;
+    return (n > 0 ? '+' : '') + n.toFixed(d) + '%';
+  }
+
+  function renderStockChart() {
+    var el = $('chart-stock');
+    if (!el || !shared) return;
+    var sc = shared.stockChart || {};
+    var dates = sc.dates || [], pAll = sc.posco || [], eAll = sc.etf || [];
+    if (!dates.length || dates.length !== pAll.length || dates.length !== eAll.length) { el.innerHTML = ''; return; }
+    var startIdx = 0;
+    if (stockRange !== 'all') {
+      var back = stockRange === '3m' ? 3 : 1;
+      var last = parseYmd(dates[dates.length - 1]);
+      if (last) {
+        var cut = Date.UTC(last.getUTCFullYear(), last.getUTCMonth() - back, last.getUTCDate());
+        for (var i = 0; i < dates.length; i++) {
+          var di = parseYmd(dates[i]);
+          if (di && di.getTime() >= cut) { startIdx = i; break; }
+        }
+      }
+      if (dates.length - startIdx < 2) startIdx = Math.max(0, dates.length - 2);
+    }
+    var ds = dates.slice(startIdx), pv = pAll.slice(startIdx), ev = eAll.slice(startIdx);
+    var n = ds.length;
+    var W = 340, H = 214, padL = 40, padR = 12, padT = 16, padB = 24;
+    var pw = W - padL - padR, ph = H - padT - padB;
+    var minV = Math.min(0, Math.min.apply(null, pv.concat(ev)));
+    var maxV = Math.max(0, Math.max.apply(null, pv.concat(ev)));
+    if (maxV - minV < 2) maxV = minV + 2;
+    var rawStep = (maxV - minV) / 4;
+    var mag = Math.pow(10, Math.floor(Math.log(rawStep) / Math.LN10));
+    var mm = rawStep / mag;
+    var step = (mm <= 1 ? 1 : (mm <= 2 ? 2 : (mm <= 2.5 ? 2.5 : (mm <= 5 ? 5 : 10)))) * mag;
+    var lo = Math.floor(minV / step) * step, hi = Math.ceil(maxV / step) * step;
+    if (hi <= lo) hi = lo + step;
+    function X(i) { return padL + (n <= 1 ? 0 : i / (n - 1) * pw); }
+    function Y(v) { return padT + ph - (v - lo) / (hi - lo) * ph; }
+    function tickLabel(v) {
+      var a = Math.abs(v);
+      var t = (a - Math.round(a) < 0.05) ? String(Math.round(v)) : v.toFixed(1);
+      return (v > 0 ? '+' : '') + t + '%';
+    }
+    var s = '';
+    for (var gv = lo; gv <= hi + step * 0.001; gv += step) {
+      var yy = Y(gv);
+      var isZero = Math.abs(gv) < 1e-9;
+      s += '<line class="' + (isZero ? 'stock-zero' : 'grid-line') + '" x1="' + padL + '" y1="' + yy.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + yy.toFixed(1) + '"></line>';
+      s += '<text x="' + (padL - 6) + '" y="' + (yy + 3).toFixed(1) + '" text-anchor="end" font-size="9">' + esc(tickLabel(gv)) + '</text>';
+    }
+    var y0 = Y(0);
+    s += '<text class="zero-lbl" x="' + (padL + 3) + '" y="' + (y0 - 4).toFixed(1) + '" font-size="9">평단가 0%</text>';
+    var pd = '', ed = '';
+    for (var j = 0; j < n; j++) {
+      pd += (j === 0 ? 'M' : 'L') + X(j).toFixed(1) + ' ' + Y(pv[j]).toFixed(1) + ' ';
+      ed += (j === 0 ? 'M' : 'L') + X(j).toFixed(1) + ' ' + Y(ev[j]).toFixed(1) + ' ';
+    }
+    s += '<path class="stock-line" d="' + pd + '" style="stroke:' + STOCK_COLORS.posco + '"></path>';
+    s += '<path class="stock-line" d="' + ed + '" style="stroke:' + STOCK_COLORS.etf + '"></path>';
+    var lp = pv[n - 1], le = ev[n - 1];
+    s += '<circle cx="' + X(n - 1).toFixed(1) + '" cy="' + Y(lp).toFixed(1) + '" r="3.6" style="fill:' + STOCK_COLORS.posco + ';stroke:var(--card);stroke-width:2"></circle>';
+    s += '<circle cx="' + X(n - 1).toFixed(1) + '" cy="' + Y(le).toFixed(1) + '" r="3.6" style="fill:' + STOCK_COLORS.etf + ';stroke:var(--card);stroke-width:2"></circle>';
+    s += '<text class="pt-label" x="' + (X(n - 1) - 5).toFixed(1) + '" y="' + Math.max(11, Y(lp) - 10).toFixed(1) + '" text-anchor="end" font-size="9.5" style="fill:' + STOCK_COLORS.posco + ';paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">' + esc(fmtSignedPct(lp)) + '</text>';
+    s += '<text class="pt-label" x="' + (X(n - 1) - 5).toFixed(1) + '" y="' + Math.max(11, Y(le) + 17).toFixed(1) + '" text-anchor="end" font-size="9.5" style="fill:' + STOCK_COLORS.etf + ';paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">' + esc(fmtSignedPct(le)) + '</text>';
+    var ticks = [0, Math.floor((n - 1) / 2), n - 1].filter(function (v, k, arr) { return k === 0 || v !== arr[k - 1]; });
+    ticks.forEach(function (ti) {
+      var anc = ti === 0 ? 'start' : (ti === n - 1 ? 'end' : 'middle');
+      s += '<text x="' + X(ti).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="' + anc + '" font-size="9">' + esc(ymdd(ds[ti])) + '</text>';
+    });
+    s += '<line class="stock-cross" x1="0" y1="' + padT + '" x2="0" y2="' + (padT + ph) + '" style="display:none"></line>';
+    s += '<circle class="stock-hot" data-h="posco" r="4.5" cx="0" cy="0" style="display:none;fill:' + STOCK_COLORS.posco + '"></circle>';
+    s += '<circle class="stock-hot" data-h="etf" r="4.5" cx="0" cy="0" style="display:none;fill:' + STOCK_COLORS.etf + '"></circle>';
+    s += '<rect class="chart-hit" x="' + padL + '" y="' + padT + '" width="' + pw + '" height="' + ph + '" fill="transparent"></rect>';
+    var nm = sc.names || {};
+    var np = nm.posco || '포스코퓨처엠', ne = nm.etf || 'ETF·연금 6종';
+    el.innerHTML = '<svg class="chart-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="매수 시점(평단가 0%) 대비 주식 수익률 추이">' + s + '</svg>' +
+      '<div class="chart-tip" role="status"></div>' +
+      '<div class="chart-legend">' +
+      '<span><i style="background:' + STOCK_COLORS.posco + '"></i>' + esc(np) + ' <b class="lg-val" style="color:' + STOCK_COLORS.posco + '">' + esc(fmtSignedPct(pAll[pAll.length - 1])) + '</b></span>' +
+      '<span><i style="background:' + STOCK_COLORS.etf + '"></i>' + esc(ne) + ' <b class="lg-val" style="color:' + STOCK_COLORS.etf + '">' + esc(fmtSignedPct(eAll[eAll.length - 1])) + '</b></span>' +
+      '<span><i class="dash"></i>평단가 0%</span>' +
+      '</div>';
+    var svg = el.querySelector('svg'), tip = el.querySelector('.chart-tip');
+    var cross = svg.querySelector('.stock-cross');
+    var hotP = svg.querySelector('.stock-hot[data-h="posco"]'), hotE = svg.querySelector('.stock-hot[data-h="etf"]');
+    function hide() {
+      cross.style.display = 'none'; hotP.style.display = 'none'; hotE.style.display = 'none';
+      tip.classList.remove('show');
+    }
+    function show(clientX) {
+      var r = svg.getBoundingClientRect();
+      var vx = (clientX - r.left) / r.width * W;
+      var idx = clamp(Math.round((vx - padL) / pw * (n - 1)), 0, n - 1);
+      var cx = X(idx);
+      cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.style.display = '';
+      hotP.setAttribute('cx', cx); hotP.setAttribute('cy', Y(pv[idx])); hotP.style.display = '';
+      hotE.setAttribute('cx', cx); hotE.setAttribute('cy', Y(ev[idx])); hotE.style.display = '';
+      tip.innerHTML = '<div class="tip-day">' + esc(String(ds[idx]).replace(/-/g, '.')) + '</div>' +
+        '<div class="tip-row"><i style="background:' + STOCK_COLORS.posco + '"></i>' + esc(np) + ' <b>' + esc(fmtSignedPct(pv[idx])) + '</b></div>' +
+        '<div class="tip-row"><i style="background:' + STOCK_COLORS.etf + '"></i>' + esc(ne) + ' <b>' + esc(fmtSignedPct(ev[idx])) + '</b></div>';
+      tip.style.left = clamp(cx / W * 100, 24, 76) + '%';
+      tip.classList.add('show');
+    }
+    svg.addEventListener('pointerdown', function (e) { show(e.clientX); });
+    svg.addEventListener('pointermove', function (e) { show(e.clientX); });
+    svg.addEventListener('pointerleave', hide);
+  }
+
   /* 이중 도넛 (전체 자산) */
   function renderDoubleDonut(containerId, opts) {
     var el = $(containerId);
@@ -1750,6 +1872,21 @@
       '<div class="donut-note">목표 ' + esc(manFromWon(hv.goal)) + '까지 ' + esc(manFromWon((hv.goal || 0) - (hv.current || 0))) + ' 남음</div>' +
       '</section>';
 
+    /* 매수 시점 대비 주식 수익률 추이 (Firestore stockChart 전용 · 수치 하드코딩 없음) */
+    var sc = shared.stockChart || {};
+    if (sc.dates && sc.dates.length && sc.posco && sc.etf) {
+      html += '<section class="card" id="card-stock-chart">' +
+        '<div class="card-head"><div><h2 class="card-title">📈 매수 시점 대비 주식 수익률 추이</h2>' +
+        '<p class="card-sub">평단가 0% 기준 · ' + esc(String(sc.dates[0] || '').replace(/-/g, '.')) + ' ~ ' + esc(String(sc.dates[sc.dates.length - 1] || '').replace(/-/g, '.')) + ' 종가</p></div></div>' +
+        '<div class="range-chips" id="stock-filters" role="group" aria-label="기간 선택">' +
+        STOCK_RANGES.map(function (r) {
+          return '<button type="button" class="range-chip" data-range="' + r[0] + '" aria-pressed="' + (stockRange === r[0] ? 'true' : 'false') + '">' + r[1] + '</button>';
+        }).join('') +
+        '</div>' +
+        '<div id="chart-stock" class="chart-wrap"></div>' +
+        '</section>';
+    }
+
     /* 계좌별 잔고 & 예금 만기 */
     var accounts = shared.accounts || [];
     var savings = accounts.filter(function (a) { return a.group === 'savings'; });
@@ -1793,6 +1930,19 @@
       '</section>';
 
     panel.innerHTML = html;
+
+    if ($('card-stock-chart')) {
+      qsa('.range-chip', $('stock-filters')).forEach(function (b) {
+        b.addEventListener('click', function () {
+          stockRange = b.getAttribute('data-range') || 'all';
+          qsa('.range-chip', $('stock-filters')).forEach(function (x) {
+            x.setAttribute('aria-pressed', x.getAttribute('data-range') === stockRange ? 'true' : 'false');
+          });
+          renderStockChart();
+        });
+      });
+      renderStockChart();
+    }
 
     housingChart('chart-housing', hv, ser);
 
@@ -1896,9 +2046,10 @@
   function renderAll() {
     if (!shared) return;
     var m = shared.meta || {};
-    $('topbar-sub').textContent = fmtDateKo(m.today) + ' 기준 · ' + (m.periodNote || '');
-    var bn = $('banner-note');
-    if (m.note) { bn.textContent = '💬 ' + m.note; bn.hidden = false; } else { bn.hidden = true; }
+    var tail = String(m.periodNote || '').split(' · ').filter(function (seg) {
+      return seg && seg.indexOf('원장 기준') === -1;
+    }).join(' · ');
+    $('topbar-sub').textContent = fmtDateKo(m.today) + ' 기준 · 뱅크샐러드 원장 기준' + (tail ? ' · ' + tail : '');
     renderSummary();
     renderCards();
     renderAssets();

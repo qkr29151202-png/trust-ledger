@@ -33,7 +33,7 @@
 
 1. **📊 요약** — 오늘의 핵심 체크(집 자금·공동 변동지출 페이스·도협 개인용돈 카드), 오늘의 지출 가이드, 공동 변동지출 속도 라인 차트(터치·호버 툴팁), 도협 개인용돈 속도 차트(*도협 전용*), 최근 4개월 소비 추이 막대 차트.
 2. **💸 지출·카드** — 카드별 실적 프로그레스 바, 공동 변동지출 도넛(금액+비율, 조각/범례를 누르면 상세), 확정 고정지출 도넛, 주요 지출 내역 리스트.
-3. **🏠 집·자산** — 내 집 마련 추세선(현재 저축 속도 vs 필요 속도), 전체 자산 이중 도넛(집 자금 vs 연금·ISA + 세부 항목), 계좌별 잔고 & 예금 만기(금리·만기일·D-day·예상 세후이자).
+3. **🏠 집·자산** — 내 집 마련 추세선(현재 저축 속도 vs 필요 속도), 전체 자산 이중 도넛(집 자금 vs 연금·ISA + 세부 항목), 📈 매수 시점 대비 주식 수익률 추이(포스코퓨처엠 vs ETF·연금 6종, 평단가 0% 기준선 · 전체/3개월/1개월 칩 · 터치·호버 툴팁), 계좌별 잔고 & 예금 만기(금리·만기일·D-day·예상 세후이자).
 4. **👤 내 용돈** (*도협 전용*) — 개인용돈 도넛·세부 내역·평일 점심 식대(공동지출 분리) 안내.
 
 상단 헤더: `신뢰의 가계부` + 역할 배지, `↻` 새로고침, `☀️/🌙` 다크·라이트 토글, `🔒` 잠금.
@@ -50,6 +50,8 @@ python3 scripts/ledger_quick.py add-tx --date 2027-01-16 --where "예시 상호"
 python3 scripts/ledger_quick.py del-tx --match 예시 --dry-run
 python3 scripts/ledger_quick.py --doc dohyeob set --path personalAllowance.used --value 150000
 python3 scripts/ledger_quick.py reset-wife-pin            # 아내 PIN 해시 제거(처음 설정 상태로)
+python3 scripts/ledger_quick.py update-stocks --dry-run  # 장 마감 후: 네이버 종가로 주식 차트+자산 평가액 갱신
+python3 scripts/ledger_quick.py update-stocks
 python3 scripts/ledger_quick.py upload --doc shared --file seed.json
 ```
 

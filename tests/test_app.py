@@ -15,6 +15,7 @@ import os
 import re
 import socketserver
 import threading
+from datetime import date, timedelta
 
 from playwright.sync_api import sync_playwright
 
@@ -28,14 +29,33 @@ PROJECT = 'fitness-log-bf1c3'
 # ---------------------------------------------------------------------------
 # 합성 데이터 (실제 가계부 수치 아님)
 # ---------------------------------------------------------------------------
+def _synth_stock_chart():
+    ds = []
+    d = date(2026, 9, 1)
+    while d <= date(2027, 1, 20):
+        if d.weekday() < 5:
+            ds.append(d.isoformat())
+        d += timedelta(days=1)
+    n = len(ds)
+    posco = [round(10 + 30 * i / (n - 1) + (2 if i % 7 == 0 else 0), 2) for i in range(n)]
+    etf = [round(4 - 16 * i / (n - 1), 2) for i in range(n)]
+    return {
+        'asOf': ds[-1], 'startDate': ds[0], 'endDate': ds[-1], 'source': '테스트 일봉',
+        'names': {'posco': '포스코퓨처엠', 'etf': 'ETF·연금 6종'},
+        'dates': ds, 'posco': posco, 'etf': etf,
+        'latest': {'posco': posco[-1], 'etf': etf[-1]},
+    }
+
+
 SHARED = {
     'schemaVersion': 1,
     'updatedAt': '2027-01-20T09:00:00+09:00',
     'meta': {
         'title': '신뢰의 가계부', 'month': '2027-01', 'today': '2027-01-20', 'dataThrough': '2027-01-19',
         'daysInMonth': 31, 'householdIncome': 5000000, 'savingsTarget': 1000000, 'variableBudget': 800000,
-        'periodNote': '1/1~19 원장 기준 (테스트)', 'note': '합성 데이터로 동작 확인',
+        'periodNote': '1/1~19 원장 기준 · 1/20 확정 분류 반영', 'note': '합성 데이터로 동작 확인',
     },
+    'stockChart': _synth_stock_chart(),
     'jointVariable': {
         'budget': 800000, 'used': 400000, 'day': 19,
         'dailyCumMan': [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 40],
@@ -263,6 +283,8 @@ with sync_playwright() as p:
     src = open(os.path.join(REPO, 'index.html'), encoding='utf-8').read()
     check('S1 robots noindex, nofollow', 'name="robots" content="noindex, nofollow"' in src)
     check('S2 금액·PIN 하드코딩 없음(합성값·실값)', all(x not in src for x in ['50000000', '1357', '1억 4,414', '3388-16', '854952']))
+    check('S3 주식 차트 실제 수치 하드코딩 없음(데이터는 Firestore stockChart 전용)',
+          all(x not in src for x in ['70.43', '70.4%', '13.96', '101800', '101,800', '173,500', '18,759,190']))
 
     fake = FakeFirestore()
     ctx = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2,
@@ -317,6 +339,42 @@ with sync_playwright() as p:
           page.locator('#chart-housing svg path.cur-line').count() == 1 and page.locator('#donut-assets .slice').count() == 8
           and page.locator('#card-accounts .acct-card').count() == 7
           and '+126,900원' in page.inner_text('#card-accounts') and 'D-181' in page.inner_text('#card-accounts'))
+    check('C2 주식 수익률 차트: 카드·두 시리즈 선·0% 기준선·기간 칩 3개',
+          page.locator('#card-stock-chart').count() == 1
+          and page.locator('#chart-stock svg path.stock-line').count() == 2
+          and page.locator('#chart-stock svg line.stock-zero').count() == 1
+          and page.locator('#stock-filters .range-chip').count() == 3
+          and page.locator('#stock-filters .range-chip[aria-pressed="true"]').inner_text() == '전체',
+          page.inner_text('#card-stock-chart')[:200] if page.locator('#card-stock-chart').count() else 'no card')
+    def _line_pts():
+        return page.evaluate("() => document.querySelector('#chart-stock path.stock-line').getAttribute('d').split('L').length")
+    full_pts = _line_pts()
+    page.click('#stock-filters .range-chip[data-range="3m"]')
+    page.wait_for_timeout(120)
+    three_pts = _line_pts()
+    page.click('#stock-filters .range-chip[data-range="1m"]')
+    page.wait_for_timeout(120)
+    one_pts = _line_pts()
+    check('C3 기간 칩 필터: 전체 > 3개월 > 1개월 · 선택 칩 aria-pressed',
+          full_pts > three_pts > one_pts >= 2
+          and page.locator('#stock-filters .range-chip[aria-pressed="true"]').inner_text() == '1개월',
+          (full_pts, three_pts, one_pts))
+    page.click('#stock-filters .range-chip[data-range="all"]')
+    page.wait_for_timeout(120)
+    box = page.locator('#chart-stock svg').bounding_box()
+    page.mouse.move(box['x'] + box['width'] * 0.6, box['y'] + box['height'] * 0.5)
+    page.wait_for_timeout(120)
+    tip = page.inner_text('#chart-stock .chart-tip')
+    check('C4 터치·호버 툴팁: 날짜 + 두 시리즈 % 표시',
+          page.locator('#chart-stock .chart-tip.show').count() == 1
+          and bool(re.search(r'\d{4}\.\d{2}\.\d{2}', tip)) and tip.count('%') >= 2
+          and '포스코퓨처엠' in tip and 'ETF·연금 6종' in tip, tip)
+    check('C5 헤더 서브타이틀: 뱅크샐러드 원장 기준 · 안내 배너 제거',
+          '뱅크샐러드 원장 기준' in page.inner_text('#topbar-sub')
+          and '1/20 확정 분류 반영' in page.inner_text('#topbar-sub')
+          and page.locator('#banner-note').count() == 0
+          and '자동 반영' not in page.inner_text('body'), page.inner_text('#topbar-sub'))
+    check('C6 자산 탭 넘침 0', overflow(page) == 0)
     page.click('#tab-allowance')
     page.wait_for_timeout(200)
     check('D1 내 용돈: 75.0% · 도넛 2조각 · 점심 12,000원', '75.0%' in page.inner_text('#panel-allowance')
@@ -351,8 +409,9 @@ with sync_playwright() as p:
     page2.goto(BASE + '?role=wife', wait_until='domcontentloaded')
     page2.wait_for_selector('#lock-screen', state='visible')
     page2.wait_for_timeout(300)
-    check('G1 ?role=wife · 인증 전 요청 0 · 최초 설정 버튼', page2.get_attribute('#role-chip-wife', 'aria-pressed') == 'true'
-          and len(fake2.log) == 0 and page2.locator('#wife-setup-btn').is_visible())
+    check('G1 ?role=wife · 인증 전 요청 0 · 최초 설정 버튼 · 피클 문구 없음', page2.get_attribute('#role-chip-wife', 'aria-pressed') == 'true'
+          and len(fake2.log) == 0 and page2.locator('#wife-setup-btn').is_visible()
+          and '피클' not in page2.inner_text('body'))
     page2.click('#wife-setup-btn')
     page2.wait_for_selector('#setup-form:not([hidden])')
     page2.wait_for_timeout(150)
@@ -372,6 +431,15 @@ with sync_playwright() as p:
           and '개인용돈' not in page2.inner_text('#panel-summary') and '15만' not in page2.inner_text('body')
           and len(fake2.paths('private')) == 0)
     check('G5 아내 탭 넘침 0', overflow(page2) == 0)
+    page2.click('#tab-assets')
+    page2.wait_for_timeout(200)
+    check('G6 아내 모드에도 주식 차트 보임 · 서브타이틀 뱅크샐러드 · 피클 문구 없음',
+          page2.locator('#card-stock-chart').count() == 1
+          and page2.locator('#chart-stock svg path.stock-line').count() == 2
+          and '뱅크샐러드 원장 기준' in page2.inner_text('#topbar-sub')
+          and '피클' not in page2.inner_text('body')
+          and page2.locator('#banner-note').count() == 0
+          and overflow(page2) == 0)
     page2.screenshot(path=os.path.join(SHOTS, 'test_wife_summary.png'))
     ctx2.close()
 
@@ -386,7 +454,7 @@ with sync_playwright() as p:
     page3.click('#pin-submit')
     page3.wait_for_selector('#app-screen:not([hidden])', timeout=10000)
     page3.wait_for_timeout(200)
-    check('G6 재접속: 본인 PIN 2468 → 3탭 · private 요청 0',
+    check('G7 재접속: 본인 PIN 2468 → 3탭 · private 요청 0',
           page3.locator('#tab-allowance').is_hidden() and page3.locator('#tab-summary').is_visible()
           and len(fake2.paths('private')) == 0)
     ctx3.close()
