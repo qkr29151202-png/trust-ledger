@@ -7,6 +7,7 @@ Playwright 로 로컬 index.html 을 열고 firestore.googleapis.com 요청을 �
 
     python3 tests/test_app.py
 """
+import base64
 import copy
 import functools
 import http.server
@@ -25,6 +26,64 @@ SHOTS = os.path.join(HERE, 'shots')
 os.makedirs(SHOTS, exist_ok=True)
 
 PROJECT = 'fitness-log-bf1c3'
+
+# ---------------------------------------------------------------------------
+# WebAuthn 플랫폼 생체인증(Face ID) mock — 컨텍스트 init script
+# ---------------------------------------------------------------------------
+WA_CRED_BYTES = bytes([9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 11, 12, 13, 14, 15, 16])
+WA_CRED_ID = base64.urlsafe_b64encode(WA_CRED_BYTES).decode().rstrip('=')
+
+WEBAUTHN_MOCK = r"""
+(() => {
+  const st = window.__wa = { createCalls: 0, getCalls: 0, mode: 'ok', lastCreate: null, lastGet: null };
+  function b64u(buf) {
+    const b = new Uint8Array(buf); let s = '';
+    for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  const credId = new Uint8Array([CRED_BYTES]);
+  st.credId = b64u(credId.buffer);
+  function FakePKC() {}
+  FakePKC.isUserVerifyingPlatformAuthenticatorAvailable = () => Promise.resolve(st.available !== false);
+  Object.defineProperty(window, 'PublicKeyCredential', { value: FakePKC, configurable: true, writable: true });
+  const fakeCredentials = {
+    create(opts) {
+      st.createCalls++; st.lastCreate = opts && opts.publicKey;
+      if (st.mode === 'create-cancel') return Promise.reject(Object.assign(new Error('cancel'), { name: 'NotAllowedError' }));
+      return Promise.resolve({ type: 'public-key', id: st.credId, rawId: credId.slice().buffer });
+    },
+    get(opts) {
+      st.getCalls++; st.lastGet = opts && opts.publicKey;
+      if (st.mode === 'get-cancel') return Promise.reject(Object.assign(new Error('cancel'), { name: 'NotAllowedError' }));
+      if (st.mode === 'get-notfound') return Promise.reject(Object.assign(new Error('nf'), { name: 'NotFoundError' }));
+      if (st.mode === 'get-baduv') {
+        const bad = new Uint8Array(37); bad[32] = 0x01;
+        return Promise.resolve({ type: 'public-key', rawId: credId.slice().buffer, response: { authenticatorData: bad.buffer } });
+      }
+      if (st.mode === 'get-badid') {
+        return Promise.resolve({ type: 'public-key', rawId: new Uint8Array([1, 2, 3]).buffer, response: { authenticatorData: new Uint8Array(37).buffer } });
+      }
+      const ad = new Uint8Array(37); ad[0] = 0x40; ad[32] = 0x05; // UP + UV
+      return Promise.resolve({
+        type: 'public-key', id: st.credId, rawId: credId.slice().buffer,
+        response: { authenticatorData: ad.buffer, clientDataJSON: new ArrayBuffer(8), signature: new ArrayBuffer(8) }
+      });
+    }
+  };
+  Object.defineProperty(navigator, 'credentials', { value: fakeCredentials, configurable: true });
+})();
+""".replace('CRED_BYTES', ','.join(str(b) for b in WA_CRED_BYTES))
+
+# 미지원 환경(플랫폼 인증기 없음) 재현
+WEBAUTHN_UNAVAILABLE = r"""
+(() => {
+  try {
+    function NoPKC() {}
+    NoPKC.isUserVerifyingPlatformAuthenticatorAvailable = () => Promise.resolve(false);
+    Object.defineProperty(window, 'PublicKeyCredential', { value: NoPKC, configurable: true, writable: true });
+  } catch (e) {}
+})();
+"""
 
 # ---------------------------------------------------------------------------
 # 합성 데이터 (실제 가계부 수치 아님)
@@ -294,10 +353,17 @@ with sync_playwright() as p:
     check('S2 금액·PIN 하드코딩 없음(합성값·실값)', all(x not in src for x in ['50000000', '1357', '1억 4,414', '3388-16', '854952']))
     check('S3 주식 차트 실제 수치 하드코딩 없음(데이터는 Firestore stockChart 전용)',
           all(x not in src for x in ['70.43', '70.4%', '13.96', '101800', '101,800', '173,500', '18,759,190']))
+    ver_m = re.search(r'<meta name="app-version" content="([0-9]{8}-[0-9]{4})">', src)
+    check('S4 app-version 메타 태그(YYYYMMDD-HHMM) 존재', bool(ver_m), src[:0])
+    cur_ver = ver_m.group(1) if ver_m else ''
+    check('S5 Face ID/최신화 구현 흔적: webauthn_v1 · app-version 비교 · 자동 replace',
+          "'trust_ledger_webauthn_v1'" in src and 'app-version' in src and 'location.replace(buildVersionedUrl' in src
+          and 'authenticatorAttachment' in src and 'isUserVerifyingPlatformAuthenticatorAvailable' in src)
 
     fake = FakeFirestore()
     ctx = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2,
                               timezone_id='Asia/Seoul', locale='ko-KR')
+    ctx.add_init_script(WEBAUTHN_UNAVAILABLE)
     ctx.route('**/firestore.googleapis.com/**', lambda route: fake.handle(route))
     page = ctx.new_page()
     errs = []
@@ -308,6 +374,8 @@ with sync_playwright() as p:
     page.wait_for_timeout(350)
 
     check('A1 초기 화면 = 잠금 화면 · 앱 숨김', page.locator('#app-screen').is_hidden() and page.locator('#lock-screen').is_visible())
+    check('A1b 미지원 기기: Face ID 버튼·토글 숨김 · 버전 리로드 URL 없음',
+          page.locator('#faceid-unlock-btn').is_hidden() and 'v=' not in page.url, page.url)
     check('A2 인증 전 Firestore 요청 0 · 패널 빈 상태 · 금액 미노출',
           len(fake.log) == 0 and page.evaluate("() => ['summary','cards','assets','allowance'].every(k => document.getElementById('panel-' + k).innerHTML === '')")
           and '5,000만' not in page.inner_text('body'))
@@ -330,6 +398,8 @@ with sync_playwright() as p:
     page.wait_for_selector('#app-screen:not([hidden])', timeout=10000)
     page.wait_for_timeout(300)
     check('A5 도협 PIN 성공 → 4탭 · 4월 개인용돈 포함', all(page.locator('#tab-' + t).is_visible() for t in ['summary', 'cards', 'assets', 'allowance']))
+    check('A5b 미지원 기기(플랫폼 인증기 false) → PIN 해제 후에도 Face ID 토글 숨김 · 기존 PIN 인증 그대로',
+          page.locator('#faceid-toggle-btn').is_hidden() and page.locator('#faceid-unlock-btn').is_hidden())
     s = page.inner_text('#panel-summary')
     check('A6 요약 값: 5,000만 · 50.0% · 공동 40만/80만 · 개인 15만/20만/75.0% + 차트 3종',
           all(x in s for x in ['5,000만', '50.0%', '40만', '80만', '15만', '20만', '75.0%'])
@@ -501,7 +571,268 @@ with sync_playwright() as p:
           and len(fake2.paths('private')) == 0)
     ctx3.close()
 
-    check('Z1 콘솔/페이지 에러 0', len(errs) == 0 and len(errs2) == 0, (errs[:2], errs2[:2]))
+    # ------------------------------------------------------------------
+    # Face ID (WebAuthn mock) — 도협 모드
+    # ------------------------------------------------------------------
+    fakeF = FakeFirestore()
+    ctxF = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2,
+                               timezone_id='Asia/Seoul', locale='ko-KR')
+    ctxF.route('**/firestore.googleapis.com/**', lambda route: fakeF.handle(route))
+    ctxF.add_init_script(WEBAUTHN_MOCK)
+    pageF = ctxF.new_page()
+    errsF = []
+    pageF.on('pageerror', lambda e: errsF.append(str(e)))
+    pageF.on('console', lambda m: errsF.append(m.text) if m.type == 'error' and 'favicon' not in m.text.lower() else None)
+    pageF.goto(BASE, wait_until='domcontentloaded')
+    pageF.wait_for_selector('#lock-screen', state='visible')
+    pageF.wait_for_timeout(400)
+    check('F1 지원 기기·미등록: Face ID 버튼/토글 숨김 · get/create 0 · 자동 트리거 없음',
+          pageF.locator('#faceid-unlock-btn').is_hidden() and pageF.locator('#faceid-toggle-btn').is_hidden()
+          and pageF.evaluate('() => __wa.getCalls') == 0 and pageF.evaluate('() => __wa.createCalls') == 0)
+    pageF.fill('#pin-input', '1357')
+    pageF.click('#pin-submit')
+    pageF.wait_for_selector('#app-screen:not([hidden])', timeout=10000)
+    pageF.wait_for_timeout(250)
+    check('F2 PIN 해제 후 상단 Face ID 켜기 버튼 표시 · 넘침 0',
+          pageF.locator('#faceid-toggle-btn').is_visible()
+          and pageF.inner_text('#faceid-toggle-btn') == 'Face ID 켜기'
+          and overflow(pageF) == 0, pageF.inner_text('#faceid-toggle-btn'))
+    pageF.screenshot(path=os.path.join(SHOTS, 'test_faceid_app.png'))
+    pageF.click('#faceid-toggle-btn')
+    pageF.wait_for_timeout(400)
+    saved_raw = pageF.evaluate("() => localStorage.getItem('trust_ledger_webauthn_v1')")
+    savedF = json.loads(saved_raw) if saved_raw else {}
+    pk_create = pageF.evaluate('() => __wa.lastCreate')
+    ls_dump = pageF.evaluate('() => JSON.stringify(Object.entries(localStorage))')
+    check('F3 등록: platform·userVerification=required·rp.id=hostname · localStorage {role, credId} · PIN 평문 미저장',
+          savedF.get('role') == 'dohyeob' and savedF.get('credId') == WA_CRED_ID
+          and (pk_create.get('authenticatorSelection') or {}).get('authenticatorAttachment') == 'platform'
+          and (pk_create.get('authenticatorSelection') or {}).get('userVerification') == 'required'
+          and (pk_create.get('rp') or {}).get('id') == '127.0.0.1'
+          and '1357' not in ls_dump and 'trust_ledger_pin' not in ls_dump
+          and pageF.inner_text('#faceid-toggle-btn') == 'Face ID 끄기'
+          and pageF.evaluate('() => __wa.createCalls') == 1,
+          (savedF, pk_create, ls_dump[:200]))
+    check('F3b 등록 후 토스트 · aria-pressed · 넘침 0',
+          'Face ID로 열기를 켰어요' in pageF.inner_text('#toast')
+          and pageF.get_attribute('#faceid-toggle-btn', 'aria-pressed') == 'true'
+          and overflow(pageF) == 0)
+    # 재접속(페이지 진입) → 자동 1회 트리거 → PIN 없이 열림
+    fakeF.log.clear()
+    pageF.reload(wait_until='domcontentloaded')
+    pageF.wait_for_selector('#app-screen:not([hidden])', timeout=10000)
+    pageF.wait_for_timeout(300)
+    lg = pageF.evaluate("() => { const p = __wa.lastGet; return { uv: p.userVerification, rpId: p.rpId, n: p.allowCredentials.length, type: p.allowCredentials[0].type, transports: p.allowCredentials[0].transports, idLen: p.allowCredentials[0].id.length || p.allowCredentials[0].id.byteLength }; }")
+    check('F4 페이지 진입 자동 Face ID 1회 → PIN 없이 도협 4탭 · assertion 옵션(required/internal/allowCredentials)',
+          pageF.locator('#app-screen').is_visible() and pageF.locator('#tab-allowance').is_visible()
+          and all(pageF.locator('#tab-' + t).is_visible() for t in ['summary', 'cards', 'assets', 'allowance'])
+          and pageF.evaluate('() => __wa.getCalls') == 1
+          and lg['uv'] == 'required' and lg['rpId'] == '127.0.0.1' and lg['n'] == 1
+          and lg['type'] == 'public-key' and 'internal' in (lg['transports'] or [])
+          and len(fakeF.paths('private')) >= 1 and len(fakeF.paths('shared')) >= 1,
+          (lg, len(fakeF.paths('private')), len(fakeF.paths('shared'))))
+    check('F4b PIN 평문 없이 데이터 로드 · 잠금 해제 시 입력한 PIN 값 없음', pageF.input_value('#pin-input') == '')
+    pageF.click('#lock-btn')
+    pageF.wait_for_timeout(250)
+    gc = pageF.evaluate('() => __wa.getCalls')
+    check('F5 🔒 잠금 → Face ID로 열기 버튼 크게 표시 · 자동 재트리거 없음',
+          pageF.locator('#faceid-unlock-btn').is_visible()
+          and 'Face ID로 열기' in pageF.inner_text('#faceid-unlock-btn')
+          and pageF.evaluate('() => __wa.getCalls') == gc
+          and pageF.locator('#app-screen').is_hidden())
+    pageF.screenshot(path=os.path.join(SHOTS, 'test_faceid_lock.png'))
+    fakeF.log.clear()
+    pageF.evaluate("() => { __wa.mode = 'get-cancel'; }")
+    pageF.click('#faceid-unlock-btn')
+    pageF.wait_for_timeout(350)
+    check('F6 Face ID 취소 → 안내 메시지 · 앱 숨김 · Firestore 요청 0 · PIN 폼 그대로',
+          '취소' in pageF.inner_text('#faceid-msg') and pageF.locator('#app-screen').is_hidden()
+          and len(fakeF.log) == 0 and pageF.locator('#pin-form, #lock-form').count() == 1
+          and pageF.locator('#pin-input').is_enabled(), pageF.inner_text('#faceid-msg'))
+    pageF.evaluate("() => { __wa.mode = 'get-baduv'; }")
+    pageF.click('#faceid-unlock-btn')
+    pageF.wait_for_timeout(300)
+    check('F6b UV 플래그 없는 assertion 거부 · Firestore 0',
+          '확인하지 못했어요' in pageF.inner_text('#faceid-msg') and pageF.locator('#app-screen').is_hidden() and len(fakeF.log) == 0)
+    pageF.evaluate("() => { __wa.mode = 'get-badid'; }")
+    pageF.click('#faceid-unlock-btn')
+    pageF.wait_for_timeout(300)
+    check('F6c 다른 credId assertion 거부 · Firestore 0',
+          '등록된 Face ID를 찾을 수 없어요' in pageF.inner_text('#faceid-msg') and len(fakeF.log) == 0)
+    pageF.evaluate("() => { __wa.mode = 'ok'; }")
+    pageF.click('#faceid-unlock-btn')
+    pageF.wait_for_selector('#app-screen:not([hidden])', timeout=10000)
+    pageF.wait_for_timeout(250)
+    check('F7 Face ID 재시도 성공 → PIN 없이 4탭 · 메시지 비움 · private+shared 로드',
+          pageF.locator('#tab-allowance').is_visible() and pageF.locator('#faceid-msg').is_hidden()
+          and len(fakeF.paths('private')) >= 1 and len(fakeF.paths('shared')) >= 1)
+    # iframe에서는 Face ID 숨김 (같은 localStorage에 등록이 있어도)
+    pageI = ctxF.new_page()
+    pageI.set_content('<iframe id="fr" src="%s" style="width:390px;height:844px;border:0"></iframe>' % BASE)
+    pageI.frame_locator('#fr').locator('#lock-screen').wait_for(state='visible', timeout=10000)
+    pageI.wait_for_timeout(500)
+    fr = [f for f in pageI.frames if f.url.startswith(BASE)][0]
+    check('F8 iframe: 등록이 있어도 Face ID 버튼/토글 숨김 · 자동 get 0',
+          fr.locator('#faceid-unlock-btn').is_hidden() and fr.locator('#faceid-toggle-btn').is_hidden()
+          and fr.evaluate('() => window.__wa.getCalls') == 0)
+    pageI.close()
+    pageF.click('#faceid-toggle-btn')
+    pageF.wait_for_timeout(300)
+    check('F9 Face ID 끄기 → localStorage 제거 · 토글 Face ID 켜기 · 토스트',
+          pageF.evaluate("() => localStorage.getItem('trust_ledger_webauthn_v1')") is None
+          and pageF.inner_text('#faceid-toggle-btn') == 'Face ID 켜기'
+          and 'Face ID로 열기를 껐어요' in pageF.inner_text('#toast'))
+    pageF.reload(wait_until='domcontentloaded')
+    pageF.wait_for_timeout(500)
+    check('F9b 끈 뒤 재접속: 자동 get 0 · Face ID 버튼 숨김 · PIN 폼 대기',
+          pageF.evaluate('() => __wa.getCalls') == 0 and pageF.locator('#faceid-unlock-btn').is_hidden()
+          and pageF.locator('#lock-form').is_visible())
+    ctxF.close()
+
+    # 자동 트리거가 취소·실패했을 때: 조용히 기존 PIN 입력 대기 → 버튼으로 재시도 가능
+    fakeA = FakeFirestore()
+    ctxA = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2,
+                               timezone_id='Asia/Seoul', locale='ko-KR')
+    ctxA.route('**/firestore.googleapis.com/**', lambda route: fakeA.handle(route))
+    ctxA.add_init_script(WEBAUTHN_MOCK)
+    ctxA.add_init_script("try { localStorage.setItem('trust_ledger_webauthn_v1', JSON.stringify({role: 'dohyeob', credId: '%s'})); window.__wa.mode = 'get-cancel'; } catch (e) {}" % WA_CRED_ID)
+    pageA = ctxA.new_page()
+    errsA = []
+    pageA.on('pageerror', lambda e: errsA.append(str(e)))
+    pageA.on('console', lambda m: errsA.append(m.text) if m.type == 'error' and 'favicon' not in m.text.lower() else None)
+    pageA.goto(BASE, wait_until='domcontentloaded')
+    pageA.wait_for_selector('#lock-screen', state='visible')
+    pageA.wait_for_timeout(500)
+    check('F10 자동 Face ID 취소 → 조용히 PIN 입력 대기(오류 문구 없음) · Firestore 0 · 버튼 남음',
+          pageA.evaluate('() => __wa.getCalls') == 1 and pageA.locator('#app-screen').is_hidden()
+          and pageA.inner_text('#faceid-msg') == '' and pageA.inner_text('#pin-error') == ''
+          and pageA.locator('#pin-input').is_enabled() and pageA.locator('#lock-form').is_visible()
+          and pageA.locator('#faceid-unlock-btn').is_visible() and len(fakeA.log) == 0,
+          (pageA.evaluate('() => __wa.getCalls'), pageA.inner_text('#faceid-msg'), len(fakeA.log)))
+    pageA.evaluate("() => { __wa.mode = 'ok'; }")
+    pageA.click('#faceid-unlock-btn')
+    pageA.wait_for_selector('#app-screen:not([hidden])', timeout=10000)
+    pageA.wait_for_timeout(200)
+    check('F10b 자동 취소 후 수동 Face ID 재시도 → 4탭 열림', pageA.locator('#tab-allowance').is_visible())
+    ctxA.close()
+
+    # ------------------------------------------------------------------
+    # Face ID — 아내 모드 역할 격리 (도협 등록으로 아내 모드가 열리지 않음)
+    # ------------------------------------------------------------------
+    ctxW = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2,
+                               timezone_id='Asia/Seoul', locale='ko-KR')
+    ctxW.route('**/firestore.googleapis.com/**', lambda route: fake2.handle(route))
+    ctxW.add_init_script(WEBAUTHN_MOCK)
+    ctxW.add_init_script("try { if (!localStorage.getItem('trust_ledger_webauthn_v1')) localStorage.setItem('trust_ledger_webauthn_v1', JSON.stringify({role: 'dohyeob', credId: '%s'})); } catch (e) {}" % WA_CRED_ID)
+    pageW = ctxW.new_page()
+    errsW = []
+    pageW.on('pageerror', lambda e: errsW.append(str(e)))
+    pageW.on('console', lambda m: errsW.append(m.text) if m.type == 'error' and 'favicon' not in m.text.lower() else None)
+    pageW.on('dialog', lambda d: d.accept())
+    pageW.goto(BASE + '?role=wife', wait_until='domcontentloaded')
+    pageW.wait_for_selector('#lock-screen', state='visible')
+    pageW.wait_for_timeout(450)
+    check('W1 도협 Face ID 등록만 있는 기기 · ?role=wife → Face ID 버튼 숨김 · 자동 get 0',
+          pageW.get_attribute('#role-chip-wife', 'aria-pressed') == 'true'
+          and pageW.locator('#faceid-unlock-btn').is_hidden()
+          and pageW.evaluate('() => __wa.getCalls') == 0, pageW.evaluate('() => __wa.getCalls'))
+    pageW.fill('#pin-input', '2468')
+    pageW.click('#pin-submit')
+    pageW.wait_for_selector('#app-screen:not([hidden])', timeout=10000)
+    pageW.wait_for_timeout(250)
+    priv_before = len(fake2.paths('private'))
+    check('W2 아내 PIN 로그인 → 3탭 · 상단 Face ID 켜기(현재 역할 등록 없음)',
+          pageW.inner_text('#faceid-toggle-btn') == 'Face ID 켜기' and pageW.locator('#tab-allowance').is_hidden()
+          and priv_before == 0)
+    pageW.click('#faceid-toggle-btn')
+    pageW.wait_for_timeout(500)
+    savedW = json.loads(pageW.evaluate("() => localStorage.getItem('trust_ledger_webauthn_v1')") or '{}')
+    check('W3 기존 도협 등록 → 확인 대화상자 후 아내 모드로 재등록 · role=wife',
+          savedW.get('role') == 'wife' and savedW.get('credId') == WA_CRED_ID
+          and pageW.evaluate('() => __wa.createCalls') == 1
+          and len(fake2.paths('private')) == 0, savedW)
+    pageW.click('#lock-btn')
+    pageW.wait_for_timeout(250)
+    check('W4 잠금 → 아내 모드 Face ID로 열기 버튼 표시', pageW.locator('#faceid-unlock-btn').is_visible())
+    pageW.click('#faceid-unlock-btn')
+    pageW.wait_for_selector('#app-screen:not([hidden])', timeout=10000)
+    pageW.wait_for_timeout(250)
+    check('W5 아내 Face ID 열기 → 3탭 전용 · 개인용돈 미노출 · private 요청 0 유지',
+          pageW.locator('#tab-allowance').is_hidden() and pageW.locator('#tab-assets').is_visible()
+          and '개인용돈' not in pageW.inner_text('#panel-summary') and len(fake2.paths('private')) == 0)
+    pageW.reload(wait_until='domcontentloaded')
+    pageW.wait_for_selector('#app-screen:not([hidden])', timeout=10000)
+    pageW.wait_for_timeout(250)
+    check('W6 ?role=wife 재접속 자동 Face ID → PIN 없이 아내 모드 · private 0',
+          pageW.evaluate('() => __wa.getCalls') == 1 and pageW.locator('#role-badge').inner_text() == '👩 아내'
+          and pageW.locator('#tab-allowance').is_hidden() and len(fake2.paths('private')) == 0)
+    pageW.goto(BASE, wait_until='domcontentloaded')
+    pageW.wait_for_selector('#lock-screen', state='visible')
+    pageW.wait_for_timeout(450)
+    check('W7 아내 Face ID 등록만 남긴 채 도협 모드 → Face ID 버튼 숨김 · 자동 get 0 · PIN 필요',
+          pageW.get_attribute('#role-chip-dohyeob', 'aria-pressed') == 'true'
+          and pageW.locator('#faceid-unlock-btn').is_hidden()
+          and pageW.evaluate('() => __wa.getCalls') == 0 and len(fake2.paths('private')) == 0)
+    ctxW.close()
+
+    # ------------------------------------------------------------------
+    # 자동 최신화 (app-version 비교 · 캐시 우회 리로드 · 무한 리로드 가드)
+    # ------------------------------------------------------------------
+    cur_meta = '<meta name="app-version" content="%s">' % cur_ver
+    newer_html = src.replace(cur_meta, '<meta name="app-version" content="20991231-2359">')
+    older_html = src.replace(cur_meta, '<meta name="app-version" content="20200101-0000">')
+    fakeV = FakeFirestore()
+    ctxV = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2,
+                               timezone_id='Asia/Seoul', locale='ko-KR')
+    ctxV.route('**/firestore.googleapis.com/**', lambda route: fakeV.handle(route))
+    pageV = ctxV.new_page()
+    errsV = []
+    pageV.on('pageerror', lambda e: errsV.append(str(e)))
+    pageV.on('console', lambda m: errsV.append(m.text) if m.type == 'error' and 'favicon' not in m.text.lower() else None)
+    v_reqs = []
+    v_docs = []
+    pageV.on('request', lambda r: (v_reqs.append(r.url) if '?_=' in r.url else None, v_docs.append(r.url) if r.resource_type == 'document' else None))
+    pageV.route(re.compile(r'.*index\.html\?_.*'), lambda route: route.fulfill(status=200, content_type='text/html; charset=utf-8', body=newer_html))
+    pageV.goto(BASE, wait_until='domcontentloaded')
+    pageV.wait_for_url(re.compile(r'.*v=20991231-2359.*'), timeout=6000)
+    pageV.wait_for_timeout(1000)
+    guard = pageV.evaluate("() => sessionStorage.getItem('trust_ledger_ver_reload_v1')")
+    check('V1 서버 app-version 더 새로움 → fetch(?_, no-store) → ?v=serverVer replace · 문서 2회뿐(무한 리로드 없음)',
+          'v=20991231-2359' in pageV.url and len(v_docs) == 2 and len(v_reqs) == 2
+          and pageV.locator('#lock-screen').is_visible(), (pageV.url, len(v_docs), v_reqs))
+    check('V2 sessionStorage 가드 = 시도한 서버 버전', guard == '20991231-2359', guard)
+    pageV.evaluate("() => document.dispatchEvent(new Event('visibilitychange'))")
+    pageV.wait_for_timeout(350)
+    n_vis = len(v_reqs)
+    pageV.evaluate("() => { const o = Date.now; Date.now = () => o() + 40000; document.dispatchEvent(new Event('visibilitychange')); }")
+    pageV.wait_for_timeout(450)
+    n_cd = len(v_reqs)
+    check('V3 포그라운드 복귀: 30초 쿨다운 내 재확인 0 · 30초 경과 후 재확인 1 · 가드로 추가 리로드 0',
+          n_vis == 2 and n_cd == 3 and len(v_docs) == 2, (n_vis, n_cd, len(v_docs)))
+    pageV2 = ctxV.new_page()
+    v2_docs = []
+    pageV2.on('request', lambda r: (v2_docs.append(r.url) if r.resource_type == 'document' else None))
+    pageV2.route(re.compile(r'.*index\.html\?_.*'), lambda route: route.fulfill(status=200, content_type='text/html; charset=utf-8', body=newer_html))
+    pageV2.goto(BASE + '?role=wife', wait_until='domcontentloaded')
+    pageV2.wait_for_url(re.compile(r'.*v=20991231-2359.*'), timeout=6000)
+    pageV2.wait_for_timeout(450)
+    check('V4 ?role=wife 쿼리 보존한 채 ?v=serverVer 로 리로드 · 아내 모드 유지',
+          'role=wife' in pageV2.url and 'v=20991231-2359' in pageV2.url
+          and pageV2.get_attribute('#role-chip-wife', 'aria-pressed') == 'true' and len(v2_docs) == 2, pageV2.url)
+    pageV3 = ctxV.new_page()
+    v3_docs = []
+    pageV3.on('request', lambda r: (v3_docs.append(r.url) if r.resource_type == 'document' else None))
+    pageV3.route(re.compile(r'.*index\.html\?_.*'), lambda route: route.fulfill(status=200, content_type='text/html; charset=utf-8', body=older_html))
+    pageV3.goto(BASE, wait_until='domcontentloaded')
+    pageV3.wait_for_timeout(800)
+    check('V5 서버가 옛 버전을 돌려줘도 뒤로 리로드하지 않음(문서 1회 · v 파라미터 없음)',
+          'v=' not in pageV3.url and len(v3_docs) == 1, (pageV3.url, v3_docs))
+    pageV3.close()
+    pageV2.close()
+    ctxV.close()
+
+    check('Z1 콘솔/페이지 에러 0', len(errs) == 0 and len(errs2) == 0 and len(errsF) == 0 and len(errsW) == 0 and len(errsV) == 0 and len(errsA) == 0,
+          (errs[:2], errs2[:2], errsF[:2], errsW[:2], errsV[:2], errsA[:2]))
     browser.close()
 
 fails = [n for n, good in res if not good]

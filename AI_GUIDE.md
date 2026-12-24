@@ -22,6 +22,8 @@
 4. **아내 PIN 평문을 저장하지 않는다.** 아내가 앱에서 직접 설정하며, 앱이 `wifePinSalt` + SHA-256(`salt:pin`)으로 `wifePinHash` 를 쓴다. 초기 상태를 유지하려면 `reset-wife-pin` 으로 해시 관련 필드를 지운다.
 5. **도협 PIN 은 `ledger_private/dohyeob.pin`** (문자열 4자리)에 있다. 값을 바꾸려면 `ledger_quick.py set-dohyeob-pin --pin ****`.
 6. 쓰기는 `ledger_quick.py` 로만 한다(부분 업데이트 + `updateTime` 선조건 + 재조회 검증). 문서 전체를 덮어쓰지 않는다.
+7. **Face ID(WebAuthn)는 PIN 을 대신하는 기기 잠금 해제일 뿐**이다. 등록은 PIN 해제 후에만 가능하고 `localStorage('trust_ledger_webauthn_v1')` 에 `{role, credId}` 만 저장한다(PIN 평문 저장 금지). `saved.role === 현재 역할` 일 때만 잠금 화면 버튼·자동 트리거가 동작하고, 미지원 환경·iframe 에서는 숨긴다. 잠금 해제 성공 시에도 아내 모드는 `ledger_shared/main` 만 조회한다.
+8. **배포마다 `<meta name="app-version" content="YYYYMMDD-HHMM">` 를 새로 올린다.** 앱은 로드·포그라운드 복귀 때 서버의 `app-version` 을 `cache: 'no-store'` 로 비교해 더 새로우면 `?v=<serverVer>` 로 자동 리로드한다(sessionStorage 가드, `role` 쿼리 보존).
 
 ## 2. Firestore 스키마
 

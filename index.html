@@ -9,6 +9,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="신뢰의 가계부">
 <meta name="theme-color" content="#000000">
+<meta name="app-version" content="20261224-2100">
 <script>try { if (localStorage.getItem('trust_ledger_theme_v1') === 'light') { document.documentElement.setAttribute('data-theme', 'light'); var _mt = document.querySelector('meta[name="theme-color"]'); if (_mt) _mt.setAttribute('content', '#F2F2F7'); } } catch (e) {}</script>
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=blackpink4">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png?v=blackpink4">
@@ -163,6 +164,29 @@
     padding: 12px 12px; font-size: 14px; font-weight: 900; line-height: 1.5; text-align: center; margin-bottom: 4px;
   }
   .lock-foot { margin: 16px 0 0; font-size: 10.5px; color: var(--faint); font-weight: 600; }
+
+  /* ---------- Face ID (WebAuthn 플랫폼 생체인증) ---------- */
+  .faceid-btn {
+    width: 100%; height: 56px; margin: 0 0 10px; border-radius: 16px;
+    border: 1px solid var(--accent); background: var(--accent-soft); color: var(--text);
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    font-size: 16px; font-weight: 900; letter-spacing: -0.01em; cursor: pointer;
+    transition: transform .12s ease-out;
+  }
+  .faceid-btn:active { transform: scale(.98); }
+  .faceid-btn:disabled { opacity: .55; cursor: default; }
+  .faceid-ico { font-size: 20px; line-height: 1; }
+  .faceid-msg { min-height: 0; margin: -4px 0 8px; text-align: center; color: var(--quiet); font-weight: 700; }
+  .topbar-subrow { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .topbar-subrow .topbar-sub { flex: 1; min-width: 0; }
+  .faceid-toggle {
+    flex: 0 0 auto; height: 24px; margin-top: 3px; padding: 0 9px; border-radius: 999px;
+    border: 1px solid var(--line-strong); background: transparent; color: var(--quiet);
+    font-size: 10.5px; font-weight: 800; letter-spacing: 0; white-space: nowrap; cursor: pointer;
+    transition: background .15s ease, color .15s ease, border-color .15s ease;
+  }
+  .faceid-toggle.on { background: var(--accent-soft); color: var(--text); border-color: var(--accent); }
+  .faceid-toggle:disabled { opacity: .5; }
 
   /* ---------- top bar ---------- */
   .topbar {
@@ -439,6 +463,11 @@
       <button type="button" id="role-chip-wife" class="role-chip" data-role="wife" aria-pressed="false">👩 아내</button>
     </div>
 
+    <button type="button" id="faceid-unlock-btn" class="faceid-btn" hidden>
+      <span class="faceid-ico" aria-hidden="true">🔐</span><span id="faceid-unlock-label">Face ID로 열기</span>
+    </button>
+    <div id="faceid-msg" class="form-msg faceid-msg" role="status" aria-live="polite" hidden></div>
+
     <form id="lock-form" class="pin-form" autocomplete="off" novalidate>
       <label class="pin-label" for="pin-input" id="pin-label">도협 PIN 4자리</label>
       <input id="pin-input" class="pin-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="••••" autocomplete="off" autocorrect="off" spellcheck="false" aria-describedby="pin-error lockout-msg">
@@ -476,7 +505,10 @@
           <button type="button" id="lock-btn" class="icon-btn" aria-label="잠금" title="잠금">🔒</button>
         </div>
       </div>
-      <p class="topbar-sub" id="topbar-sub"></p>
+      <div class="topbar-subrow">
+        <p class="topbar-sub" id="topbar-sub"></p>
+        <button type="button" id="faceid-toggle-btn" class="faceid-toggle" hidden aria-pressed="false">Face ID 켜기</button>
+      </div>
     </div>
   </header>
 
@@ -522,6 +554,9 @@
 
   var LS_THEME = 'trust_ledger_theme_v1';
   var LS_FAIL = 'trust_ledger_pin_fail_v1';
+  var LS_WEBAUTHN = 'trust_ledger_webauthn_v1';
+  var VER_RELOAD_KEY = 'trust_ledger_ver_reload_v1';
+  var VER_COOLDOWN_MS = 30000;
   var MAX_FAILS = 5;
   var LOCK_SECONDS = 30;
 
@@ -540,6 +575,11 @@
   var donutSel = {};
   var donutState = {};
   var stockRange = 'all';
+  var platformAuthAvailable = false;
+  var faceIdBusy = false;
+  var faceIdAutoTried = false;
+  var verLastCheck = 0;
+  var verChecking = false;
 
   /* ---------- tiny helpers ---------- */
   function $(id) { return document.getElementById(id); }
@@ -750,6 +790,256 @@
   }
 
   /* ============================================================
+     Face ID (WebAuthn 플랫폼 생체인증) — iOS Safari / 홈 화면 PWA
+       · 등록: PIN으로 잠금 해제를 마친 상태에서만. localStorage 에는 {role, credId} 만 저장 (PIN 평문 저장 없음)
+       · 잠금 해제: navigator.credentials.get() assertion 반환 + UV 플래그 확인 후 해당 role 데이터만 로드
+       · 미지원 환경/iframe: 모든 Face ID UI 숨김 → 기존 PIN 인증 100% 유지
+       · saved.role === role 엄격 비교: 한 기기의 등록으로 다른 역할이 열리지 않는다
+     ============================================================ */
+  function bufToB64u(buf) {
+    var bytes = (buf instanceof Uint8Array) ? buf : new Uint8Array(buf);
+    var bin = '';
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function b64uToBuf(s) {
+    s = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4) s += '=';
+    var bin = atob(s);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function randomBytes(n) {
+    var b = new Uint8Array(n);
+    if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(b);
+    else for (var i = 0; i < n; i++) b[i] = Math.floor(Math.random() * 256);
+    return b;
+  }
+  function inIframe() {
+    try { return window.top !== window.self; } catch (e) { return true; }
+  }
+  function webauthnSupported() {
+    return !!(window.PublicKeyCredential && navigator.credentials
+      && typeof navigator.credentials.create === 'function'
+      && typeof navigator.credentials.get === 'function'
+      && !inIframe());
+  }
+  function detectPlatformAuthenticator() {
+    return new Promise(function (resolve) {
+      if (!webauthnSupported() || typeof window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable !== 'function') {
+        return resolve(false);
+      }
+      try {
+        window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()
+          .then(function (ok) { resolve(!!ok); })
+          .catch(function () { resolve(false); });
+      } catch (e) { resolve(false); }
+    });
+  }
+  function readFaceIdSave() {
+    try {
+      var s = JSON.parse(localStorage.getItem(LS_WEBAUTHN) || 'null');
+      if (!s || typeof s !== 'object') return null;
+      if (s.role !== 'dohyeob' && s.role !== 'wife') return null;
+      if (!s.credId || typeof s.credId !== 'string') return null;
+      return s;
+    } catch (e) { return null; }
+  }
+  function writeFaceIdSave(obj) {
+    try { localStorage.setItem(LS_WEBAUTHN, JSON.stringify(obj)); } catch (e) {}
+  }
+  function clearFaceIdSave() {
+    try { localStorage.removeItem(LS_WEBAUTHN); } catch (e) {}
+  }
+  function savedFaceIdForCurrentRole() {
+    var s = readFaceIdSave();
+    return (s && s.role === role) ? s : null;
+  }
+  function setFaceIdMsg(text) {
+    var el = $('faceid-msg');
+    if (!el) return;
+    el.textContent = text || '';
+    el.hidden = !text;
+  }
+  function updateFaceIdUI() {
+    var saved = savedFaceIdForCurrentRole();
+    var unlockBtn = $('faceid-unlock-btn');
+    if (unlockBtn) {
+      var setupVisible = $('setup-form') && !$('setup-form').hidden;
+      var canUnlock = platformAuthAvailable && !authed && !!saved && !setupVisible;
+      unlockBtn.hidden = !canUnlock;
+      unlockBtn.disabled = faceIdBusy || busy;
+      var lbl = $('faceid-unlock-label');
+      if (lbl) lbl.textContent = faceIdBusy ? 'Face ID 확인 중…' : 'Face ID로 열기';
+    }
+    var toggle = $('faceid-toggle-btn');
+    if (toggle) {
+      var canToggle = platformAuthAvailable && authed;
+      toggle.hidden = !canToggle;
+      if (canToggle) {
+        toggle.textContent = saved ? 'Face ID 끄기' : 'Face ID 켜기';
+        toggle.setAttribute('aria-pressed', saved ? 'true' : 'false');
+        toggle.classList.toggle('on', !!saved);
+        toggle.disabled = faceIdBusy || busy;
+      }
+    }
+  }
+  function enableFaceId() {
+    if (faceIdBusy || busy || !authed) return;
+    if (!platformAuthAvailable) { showToast('이 기기에서는 Face ID 잠금을 쓸 수 없어요'); return; }
+    var existing = readFaceIdSave();
+    if (existing && existing.role !== role) {
+      var oldNm = existing.role === 'wife' ? '아내' : '도협';
+      var newNm = role === 'wife' ? '아내' : '도협';
+      try {
+        if (!window.confirm('이 기기는 ' + oldNm + ' Face ID가 켜져 있어요.\n' + newNm + ' Face ID로 바꿀까요?')) return;
+      } catch (e) {}
+    }
+    faceIdBusy = true;
+    updateFaceIdUI();
+    var pk = {
+      challenge: randomBytes(32),
+      rp: { id: location.hostname, name: '신뢰의 가계부' },
+      user: {
+        id: randomBytes(16),
+        name: role === 'wife' ? 'wife' : 'dohyeob',
+        displayName: role === 'wife' ? '신뢰의 가계부 · 아내' : '신뢰의 가계부 · 도협'
+      },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+      authenticatorSelection: {
+        authenticatorAttachment: 'platform',
+        userVerification: 'required',
+        residentKey: 'preferred'
+      },
+      timeout: 60000,
+      attestation: 'none'
+    };
+    navigator.credentials.create({ publicKey: pk }).then(function (cred) {
+      if (!cred || !cred.rawId) throw new Error('empty credential');
+      writeFaceIdSave({ role: role, credId: bufToB64u(cred.rawId), createdAt: new Date().toISOString() });
+      faceIdBusy = false;
+      updateFaceIdUI();
+      showToast('Face ID로 열기를 켰어요');
+    }).catch(function (err) {
+      faceIdBusy = false;
+      updateFaceIdUI();
+      var nm = (err && err.name) || '';
+      if (nm === 'NotAllowedError' || nm === 'AbortError') showToast('Face ID 등록을 취소했어요');
+      else showToast('Face ID를 켜지 못했어요. 다시 시도해 주세요.');
+      try { console.warn('Face ID register:', nm || err); } catch (e) {}
+    });
+  }
+  function disableFaceId() {
+    if (faceIdBusy) return;
+    clearFaceIdSave();
+    updateFaceIdUI();
+    showToast('Face ID로 열기를 껐어요');
+  }
+  function toggleFaceId() {
+    if (faceIdBusy || busy || !authed) return;
+    if (savedFaceIdForCurrentRole()) disableFaceId();
+    else enableFaceId();
+  }
+  function loadAfterFaceId() {
+    if (role === 'dohyeob') {
+      // Face ID 확인 성공 → 도협 전용 문서 + 공유 문서 로드 (PIN 평문 저장/비교 없음)
+      return Promise.all([fsGet(DOC_PRIVATE), fsGet(DOC_SHARED)]).then(function (res) {
+        if (!res[0] || !res[1]) throw new Error('missing doc');
+        clearFailState();
+        priv = res[0].data;
+        shared = res[1].data;
+        sharedUpdateTime = res[1].updateTime;
+        faceIdBusy = false;
+        setBusy(false);
+        setFaceIdMsg('');
+        $('pin-input').value = '';
+        updateFaceIdUI();
+        enterApp();
+      });
+    }
+    // 아내 모드: ledger_shared/main 만 조회. ledger_private/dohyeob 은 절대 요청하지 않는다.
+    return fsGet(DOC_SHARED).then(function (sdoc) {
+      if (!sdoc) throw new Error('missing doc');
+      if (!sdoc.data.wifePinHash) {
+        var e = new Error('wife pin not set');
+        e.code = 'WifePinNotSet';
+        e.sdoc = sdoc;
+        throw e;
+      }
+      clearFailState();
+      shared = sdoc.data;
+      sharedUpdateTime = sdoc.updateTime;
+      priv = null;
+      faceIdBusy = false;
+      setBusy(false);
+      setFaceIdMsg('');
+      $('pin-input').value = '';
+      updateFaceIdUI();
+      enterApp();
+    });
+  }
+  function unlockWithFaceId(src) {
+    var auto = src === 'auto';
+    if (busy || faceIdBusy) return;
+    var saved = savedFaceIdForCurrentRole();
+    if (!platformAuthAvailable || !saved) return;
+    var credIdBuf;
+    try { credIdBuf = b64uToBuf(saved.credId); }
+    catch (e) { clearFaceIdSave(); updateFaceIdUI(); return; }
+    faceIdBusy = true;
+    if (!auto) setFaceIdMsg('');
+    $('pin-error').textContent = '';
+    setBusy(true);
+    updateFaceIdUI();
+    var pk = {
+      challenge: randomBytes(32),
+      rpId: location.hostname,
+      allowCredentials: [{ type: 'public-key', id: credIdBuf, transports: ['internal'] }],
+      userVerification: 'required',
+      timeout: 60000
+    };
+    navigator.credentials.get({ publicKey: pk }).then(function (assertion) {
+      if (!assertion || assertion.type !== 'public-key' || !assertion.rawId) throw { name: 'InvalidAssertion' };
+      if (bufToB64u(assertion.rawId) !== saved.credId) throw { name: 'CredentialMismatch' };
+      var ad = assertion.response && assertion.response.authenticatorData;
+      if (ad && ad.byteLength > 32) {
+        var flags = new Uint8Array(ad)[32];
+        if (!(flags & 0x04)) throw { name: 'UserNotVerified' }; // UV(0x04) 필수
+      }
+      return loadAfterFaceId().catch(function (err) {
+        faceIdBusy = false;
+        setBusy(false);
+        updateFaceIdUI();
+        try { console.warn('Face ID load:', err); } catch (e) {}
+        if (err && err.code === 'WifePinNotSet') {
+          clearFaceIdSave();
+          showSetup(err.sdoc);
+          return;
+        }
+        $('pin-error').textContent = '데이터를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.';
+      });
+    }).catch(function (err) {
+      faceIdBusy = false;
+      setBusy(false);
+      updateFaceIdUI();
+      var nm = (err && err.name) || '';
+      try { console.warn('Face ID:', nm || err); } catch (e) {}
+      if (auto) return; // 자동 시도 실패·취소: 조용히 기존 PIN 입력 대기
+      var msg = 'Face ID 확인이 취소됐어요. PIN을 입력해 주세요.';
+      if (nm === 'NotFoundError' || nm === 'CredentialMismatch') msg = '이 기기에 등록된 Face ID를 찾을 수 없어요. PIN으로 열어 주세요.';
+      else if (nm && nm !== 'NotAllowedError' && nm !== 'AbortError') msg = 'Face ID를 확인하지 못했어요. PIN을 입력해 주세요.';
+      setFaceIdMsg(msg);
+      try { $('pin-input').focus(); } catch (e) {}
+    });
+  }
+  function maybeAutoFaceId() {
+    if (faceIdAutoTried) return;
+    faceIdAutoTried = true;
+    if (platformAuthAvailable && !authed && savedFaceIdForCurrentRole()) unlockWithFaceId('auto');
+  }
+
+  /* ============================================================
      PIN 실패 횟수 · 30초 잠금 (localStorage 유지)
      ============================================================ */
   function readFailState() {
@@ -827,6 +1117,8 @@
       $('pin-input').value = '';
       hideSetup();
       updateLockoutUI();
+      setFaceIdMsg('');
+      updateFaceIdUI();
     }
     // URL 파라미터 반영 (role=wife)
     if (!opts || opts.updateUrl !== false) {
@@ -846,6 +1138,7 @@
     sharedUpdateTime = null;
     pendingShared = null;
     busy = false;
+    faceIdBusy = false;
     ['panel-summary', 'panel-cards', 'panel-assets', 'panel-allowance'].forEach(function (id) { $(id).innerHTML = ''; });
     $('error-banner').hidden = true;
     $('app-screen').hidden = true;
@@ -858,6 +1151,8 @@
     hideSetup();
     setRole(role, { updateUrl: false });
     updateThemeButton();
+    setFaceIdMsg('');
+    updateFaceIdUI();
   }
 
   function hideSetup() {
@@ -865,6 +1160,7 @@
     $('lock-form').hidden = false;
     $('wife-setup-btn').hidden = role !== 'wife';
     pendingShared = null;
+    updateFaceIdUI();
   }
 
   function showSetup(sharedDoc) {
@@ -877,6 +1173,8 @@
     $('setup-pin2').value = '';
     $('pin-error').textContent = '';
     $('lock-sub').textContent = '아내 모드 · 4자리 PIN을 새로 만들어 주세요';
+    setFaceIdMsg('');
+    updateFaceIdUI();
     try { $('setup-pin').focus(); } catch (e) {}
   }
 
@@ -888,6 +1186,7 @@
     var setupSubmit = $('setup-submit');
     setupSubmit.disabled = b;
     setupSubmit.textContent = b ? '저장 중…' : 'PIN 설정하고 시작';
+    updateFaceIdUI();
   }
 
   function pinFailMessage() {
@@ -1066,6 +1365,7 @@
     renderAll();
     setTab('summary');
     updateThemeButton();
+    updateFaceIdUI();
     try { window.scrollTo(0, 0); } catch (e) {}
   }
 
@@ -2165,6 +2465,73 @@
   }
 
   /* ============================================================
+     자동 최신화 — GitHub Pages 캐시(약 10분) 우회
+       · 페이지 로드 + 포그라운드 복귀(visibilitychange, 30초 쿨다운) 시
+         서버 index.html 의 <meta name="app-version"> 을 no-store 로 다시 받아 비교
+       · 서버 버전이 더 새로우면 sessionStorage 가드(무한 리로드 방지) 후 ?v=<serverVer> 로 replace
+       · role 등 기존 쿼리 파라미터는 보존,  문자열 비교로 캐시된 옛 사본으로 되돌아가지 않는다
+     ============================================================ */
+  var APP_VERSION = (function () {
+    var m = document.querySelector('meta[name="app-version"]');
+    return m ? String(m.getAttribute('content') || '') : '';
+  })();
+
+  function parseServerAppVersion(html) {
+    if (!html) return '';
+    var m = /<meta\s+name=["']app-version["']\s+content=["']([^"']+)["']/i.exec(html);
+    if (m) return m[1];
+    m = /<meta\s+content=["']([^"']+)["']\s+name=["']app-version["']/i.exec(html);
+    return m ? m[1] : '';
+  }
+
+  function buildVersionedUrl(serverVer) {
+    try {
+      var u = new URL(window.location.href);
+      u.searchParams.set('v', serverVer);
+      return u.pathname + u.search + u.hash;
+    } catch (e) {
+      return location.pathname + '?v=' + encodeURIComponent(serverVer) + location.hash;
+    }
+  }
+
+  function checkForUpdate(force) {
+    if (!APP_VERSION || verChecking) return;
+    var now = Date.now();
+    if (!force && now - verLastCheck < VER_COOLDOWN_MS) return;
+    verLastCheck = now;
+    verChecking = true;
+    fetch(location.pathname + '?_=' + now, { cache: 'no-store' })
+      .then(function (res) { return res.ok ? res.text() : ''; })
+      .then(function (html) {
+        var serverVer = parseServerAppVersion(html);
+        if (!serverVer) return;
+        if (serverVer === APP_VERSION) {
+          try { sessionStorage.removeItem(VER_RELOAD_KEY); } catch (e) {}
+          return;
+        }
+        // app-version 은 YYYYMMDD-HHMM 타임스탬프 — 문자열 비교로 신·구 판별 (옛 사본으로 되돌아가기 방지)
+        if (serverVer < APP_VERSION) return;
+        var already = '';
+        try { already = sessionStorage.getItem(VER_RELOAD_KEY) || ''; } catch (e) {}
+        if (already === serverVer) return; // 이번 세션에 이미 이 버전으로 리로드 시도 → 무한 리로드 방지
+        try { sessionStorage.setItem(VER_RELOAD_KEY, serverVer); } catch (e) {}
+        location.replace(buildVersionedUrl(serverVer));
+      })
+      .catch(function () { /* 오프라인 등 — 다음 기회에 다시 확인 */ })
+      .then(function () { verChecking = false; });
+  }
+
+  function initAutoUpdate() {
+    window.addEventListener('pageshow', function () {
+      if (document.visibilityState !== 'hidden') checkForUpdate(false);
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') checkForUpdate(false);
+    });
+    checkForUpdate(true);
+  }
+
+  /* ============================================================
      EVENTS & INIT
      ============================================================ */
   function bindEvents() {
@@ -2195,6 +2562,8 @@
     $('refresh-btn').addEventListener('click', refreshData);
     $('theme-btn').addEventListener('click', toggleTheme);
     $('lock-btn').addEventListener('click', function () { showLockScreen(); });
+    $('faceid-unlock-btn').addEventListener('click', function () { unlockWithFaceId('manual'); });
+    $('faceid-toggle-btn').addEventListener('click', toggleFaceId);
     $('tabbar').addEventListener('click', function (ev) {
       var t = ev.target.closest('.tab');
       if (t && !t.hidden) setTab(t.dataset.tab);
@@ -2209,6 +2578,12 @@
     } catch (e) {}
     bindEvents();
     showLockScreen();
+    detectPlatformAuthenticator().then(function (ok) {
+      platformAuthAvailable = !!ok;
+      updateFaceIdUI();
+      maybeAutoFaceId();
+    });
+    initAutoUpdate();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
