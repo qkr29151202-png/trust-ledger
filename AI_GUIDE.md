@@ -1,4 +1,4 @@
-# 신뢰의 가계부 — AI 가이드 (v2)
+# 신뢰의 가계부 — AI 가이드 (v3)
 
 이 문서는 **신뢰의 가계부**(`https://qkr29151202-png.github.io/trust-ledger/`)의 Firestore 구조와 데이터 반영 규격이다.
 다른 피클이 채팅·엑셀·캡처의 숫자를 앱에 반영할 때 먼저 읽는다. 구조가 바뀌면 `index.html` 의 `ai-guide-version` 을 올린다.
@@ -59,8 +59,9 @@
 | `housing.monthlySaving` | number(원) | 월 저축액 |
 | `housing.annualRate` | number | 연 이율(예: `0.02`) |
 | `housing.months` | number | 지금부터 목표 시점까지 개월 수 |
-| `housing.labels[]`, `labelMonths[]` | string[], number[] | X축 라벨과 위치(개월 인덱스) |
+| `housing.labels[]`, `labelMonths[]` | string[], number[] | X축 라벨과 위치(개월 인덱스, 0 = 지금) |
 | `housing.goalDate` | string | `YYYY-MM` (예: `2028-07`) |
+| `housing.history[]` | `{month, actual}[]` | 최근 12개월 실측 집 자금 추이(오래된 달 → 현재 달 순). `month` 는 `YY.MM`(예: `25.12`), `actual` 은 **만원** 단위 정수(예: `14414` = 1억 4,414만). 마지막 항목은 현재 달이며 `housing.current` 와 같은 값. 뱅크샐러드 가계부 월별 순저축(수입−지출)을 현재 집 자금에서 역산(주식 평가손익 제외). 차트는 이 배열만 읽어 과거~현재 실선 + 현재→미래 점선을 그린다. **쓰기는 `patch` 로 `housing.history` 경로만 updateMask**(다른 필드 덮어쓰기 금지) |
 | `assets.total` | number(원) | 전체 자산 (groups·items 합계와 일치) |
 | `assets.groups[]` | `{key, name, amount, color}` | 이중 도넛 안쪽(보통 `집 자금` · `연금·ISA`) |
 | `assets.items[]` | `{key, name, amount, color, sub?}` | 이중 도넛 바깥쪽(6개 내외) |

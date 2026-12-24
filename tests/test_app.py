@@ -89,6 +89,13 @@ SHARED = {
     'housing': {
         'current': 50000000, 'goal': 100000000, 'monthlySaving': 1000000, 'annualRate': 0.02, 'months': 36,
         'labels': ['27.01', '28.01', '29.01', '30.01'], 'labelMonths': [0, 12, 24, 36], 'goalDate': '2030-01',
+        'history': [
+            {'month': '26.01', 'actual': 3800}, {'month': '26.02', 'actual': 3920}, {'month': '26.03', 'actual': 4060},
+            {'month': '26.04', 'actual': 4180}, {'month': '26.05', 'actual': 4560}, {'month': '26.06', 'actual': 4300},
+            {'month': '26.07', 'actual': 4210}, {'month': '26.08', 'actual': 4380}, {'month': '26.09', 'actual': 4520},
+            {'month': '26.10', 'actual': 4660}, {'month': '26.11', 'actual': 4810}, {'month': '26.12', 'actual': 4940},
+            {'month': '27.01', 'actual': 5000},
+        ],
     },
     'assets': {
         'total': 60000000,
@@ -336,9 +343,18 @@ with sync_playwright() as p:
     page.click('#tab-assets')
     page.wait_for_timeout(200)
     check('C1 자산: 추세선 · 이중 도넛 6+2조각 · 계좌 7개 · 테스트 예금 D-day/이자',
-          page.locator('#chart-housing svg path.cur-line').count() == 1 and page.locator('#donut-assets .slice').count() == 8
+          page.locator('#chart-housing svg path.hist-line').count() == 1 and page.locator('#donut-assets .slice').count() == 8
           and page.locator('#card-accounts .acct-card').count() == 7
           and '+126,900원' in page.inner_text('#card-accounts') and 'D-181' in page.inner_text('#card-accounts'))
+    check('C1b 추세선 과거~미래: 실측 선+점 13 · 오늘 세로 점선 · 예상 점선 · 목표선 · 산출 기준 문구',
+          page.locator('#chart-housing svg path.hist-line').count() == 1
+          and page.locator('#chart-housing svg circle.hist-dot').count() == 13
+          and page.locator('#chart-housing svg line.today-sep').count() == 1
+          and page.locator('#chart-housing svg path.exp-line').count() == 1
+          and page.locator('#chart-housing svg line.goal-line').count() == 1
+          and page.locator('#chart-housing svg text').filter(has_text='오늘 5,000만').count() == 1
+          and '뱅크샐러드 가계부 월별 순저축' in page.inner_text('#housing-basis'),
+          page.inner_text('#card-housing')[:300])
     check('C2 주식 수익률 차트: 카드·두 시리즈 선·0% 기준선·기간 칩 3개',
           page.locator('#card-stock-chart').count() == 1
           and page.locator('#chart-stock svg path.stock-line').count() == 2
@@ -375,6 +391,20 @@ with sync_playwright() as p:
           and page.locator('#banner-note').count() == 0
           and '자동 반영' not in page.inner_text('body'), page.inner_text('#topbar-sub'))
     check('C6 자산 탭 넘침 0', overflow(page) == 0)
+    page.locator('#chart-housing').scroll_into_view_if_needed()
+    page.wait_for_timeout(150)
+    hbox = page.locator('#chart-housing svg').bounding_box()
+    page.mouse.move(hbox['x'] + hbox['width'] * 0.18, hbox['y'] + hbox['height'] * 0.5)
+    page.wait_for_timeout(120)
+    htip = page.inner_text('#chart-housing .chart-tip')
+    check('C6b 추세선 툴팁(과거 실측 월 · 금액)',
+          page.locator('#chart-housing .chart-tip.show').count() == 1
+          and bool(re.search(r'26\.\d{2}', htip)) and '실측 집 자금' in htip and '만' in htip, htip)
+    page.mouse.move(hbox['x'] + hbox['width'] * 0.78, hbox['y'] + hbox['height'] * 0.5)
+    page.wait_for_timeout(120)
+    htip2 = page.inner_text('#chart-housing .chart-tip')
+    check('C6c 추세선 툴팁(미래 예상 월 · 금액)',
+          bool(re.search(r'\d{2}\.\d{2} · \d+개월 후', htip2)) and '예상 (월 100만)' in htip2, htip2)
     page.click('#tab-allowance')
     page.wait_for_timeout(200)
     check('D1 내 용돈: 75.0% · 도넛 2조각 · 점심 12,000원', '75.0%' in page.inner_text('#panel-allowance')

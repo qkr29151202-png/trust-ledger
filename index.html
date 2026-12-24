@@ -16,7 +16,7 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" crossorigin="anonymous">
 <!-- AI Assistant Guide (v1): Firestore 스키마·ledger_quick.py 사용법은 https://qkr29151202-png.github.io/trust-ledger/AI_GUIDE.md 를 먼저 읽으세요. -->
 <meta name="ai-guide" content="https://qkr29151202-png.github.io/trust-ledger/AI_GUIDE.md">
-<meta name="ai-guide-version" content="v2">
+<meta name="ai-guide-version" content="v3">
 <title>신뢰의 가계부</title>
 <style>
   /* ============================================================
@@ -259,6 +259,12 @@
   .chart-svg .need-line { stroke: #F97316; stroke-width: 2; stroke-dasharray: 5 4; fill: none; }
   .chart-svg .cur-line { stroke: #14B8A6; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; fill: none; }
   .chart-svg .cur-dot { fill: #14B8A6; stroke: var(--card); stroke-width: 2; }
+  .chart-svg .hist-line { stroke: #0D9488; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+  .chart-svg .hist-dot { fill: #0D9488; stroke: var(--card); stroke-width: 1.4; }
+  .chart-svg .hist-dot.now { stroke-width: 2; }
+  .chart-svg .exp-dot { fill: #0D9488; stroke: var(--card); stroke-width: 2; }
+  .chart-svg .exp-line { stroke: #0D9488; stroke-width: 2.2; stroke-dasharray: 2 4; stroke-linecap: round; stroke-linejoin: round; fill: none; opacity: .85; }
+  .chart-svg .today-sep { stroke: var(--faint); stroke-width: 1.2; stroke-dasharray: 3 3; opacity: .8; }
   .chart-svg .stock-line { fill: none; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
   .chart-svg .stock-zero { stroke: var(--faint); stroke-width: 1.4; stroke-dasharray: 5 4; }
   .chart-svg .zero-lbl { fill: var(--quiet); paint-order: stroke; stroke: var(--card); stroke-width: 4px; stroke-linejoin: round; }
@@ -1351,7 +1357,15 @@
     svg.addEventListener('pointerleave', hide);
   }
 
-  /* 내 집 마련 추세선 */
+  /* 내 집 마련 추세선 (과거 실측 housing.history → 현재 → 미래 예상) */
+  function monthAdd(ym, add) {
+    var m = /^(\d{2})\.(\d{2})$/.exec(String(ym || ''));
+    if (!m) return '';
+    var t = (+m[1]) * 12 + (+m[2] - 1) + add;
+    var yy = Math.floor(t / 12), mm = (t % 12) + 1;
+    return (yy < 10 ? '0' : '') + yy + '.' + (mm < 10 ? '0' : '') + mm;
+  }
+
   function housingSeries(h) {
     var base = (Number(h.current) || 0) / 10000, goal = (Number(h.goal) || 0) / 10000;
     var add = (Number(h.monthlySaving) || 0) / 10000;
@@ -1361,73 +1375,145 @@
     for (var i = 0; i < n; i++) { bal = bal * (1 + r) + add; cur.push(bal); }
     var end = Math.round(cur[n]);
     var needPace = Math.round((goal - base) / Math.max(1, n));
-    var need = [];
-    for (var j = 0; j <= n; j++) need.push(base + (goal - base) * j / n);
-    return { cur: cur, need: need, end: end, needPace: needPace, short: Math.round(goal - end), base: base, goal: goal, add: add, n: n };
+    var hist = [];
+    (h.history || []).forEach(function (it) {
+      var v = Number(it && it.actual);
+      if (it && it.month && isFinite(v)) hist.push({ month: String(it.month), actual: v });
+    });
+    if (hist.length < 2) hist = [];
+    var hm = Math.max(0, hist.length - 1);
+    return { cur: cur, end: end, needPace: needPace, short: Math.round(goal - end), base: base, goal: goal, add: add, n: n,
+             hist: hist, hm: hm, span: hm + n };
   }
 
   function housingChart(containerId, h, ser) {
     var el = $(containerId);
     if (!el) return;
-    var W = 340, H = 210, padL = 38, padR = 12, padT = 18, padB = 26;
+    var W = 340, H = 232, padL = 40, padR = 12, padT = 26, padB = 30;
     var pw = W - padL - padR, ph = H - padT - padB;
-    var n = ser.n;
-    var all = ser.cur.concat(ser.need, [ser.goal]);
-    var lo = Math.floor((Math.min.apply(null, all) - 1500) / 1000) * 1000;
-    var hi = Math.ceil((Math.max.apply(null, all) + 1500) / 1000) * 1000;
-    if (hi <= lo) hi = lo + 1000;
-    function X(i) { return padL + i / Math.max(1, n) * pw; }
+    var n = ser.n, hist = ser.hist, hm = ser.hm, N = Math.max(1, ser.span);
+    var hasHist = hist.length >= 2;
+    var all = ser.cur.concat([ser.goal]);
+    if (hasHist) for (var q = 0; q < hist.length; q++) all.push(hist[q].actual);
+    var vmin = Math.min.apply(null, all), vmax = Math.max.apply(null, all);
+    var spanV = Math.max(1000, vmax - vmin);
+    var rawStep = (spanV * 1.16) / 4.5;
+    var mag = Math.pow(10, Math.floor(Math.log(rawStep) / Math.LN10));
+    var mm = rawStep / mag;
+    var step = (mm <= 1 ? 1 : (mm <= 2 ? 2 : (mm <= 2.5 ? 2.5 : (mm <= 3 ? 3 : (mm <= 5 ? 5 : 10))))) * mag;
+    var lo = Math.floor((vmin - spanV * 0.07) / step) * step;
+    var hi = Math.ceil((vmax + spanV * 0.07) / step) * step;
+    if (hi <= lo) hi = lo + step;
+    function X(i) { return padL + i / N * pw; }
     function Y(v) { return padT + ph - (v - lo) / (hi - lo) * ph; }
     var s = '';
-    for (var k = 0; k <= 4; k++) {
-      var tv = lo + (hi - lo) * k / 4, yy = Y(tv);
+    for (var gv = lo; gv <= hi + step * 0.001; gv += step) {
+      var yy = Y(gv);
       s += '<line class="grid-line" x1="' + padL + '" y1="' + yy.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + yy.toFixed(1) + '"></line>';
-      s += '<text x="' + (padL - 6) + '" y="' + (yy + 3).toFixed(1) + '" text-anchor="end" font-size="9">' + (tv / 10000).toFixed(1) + '억</text>';
+      s += '<text x="' + (padL - 6) + '" y="' + (yy + 3).toFixed(1) + '" text-anchor="end" font-size="9">' + (gv / 10000).toFixed(1) + '억</text>';
     }
     var yg = Y(ser.goal);
     s += '<line class="goal-line" x1="' + padL + '" y1="' + yg.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + yg.toFixed(1) + '"></line>';
-    var nd = '', cd = '';
-    for (var i = 0; i <= n; i++) {
-      nd += (i === 0 ? 'M' : 'L') + X(i).toFixed(1) + ' ' + Y(ser.need[i]).toFixed(1) + ' ';
-      cd += (i === 0 ? 'M' : 'L') + X(i).toFixed(1) + ' ' + Y(ser.cur[i]).toFixed(1) + ' ';
+    s += '<text class="goal-label" x="' + (padL + 2) + '" y="' + (yg - 5).toFixed(1) + '" font-size="9" style="fill:var(--quiet);paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">목표 ' + esc(fmtMan(ser.goal)) + '</text>';
+
+    /* 현재(오늘) 구분 세로 점선 */
+    var xNow = X(hm), yNow = hasHist ? Y(hist[hm].actual) : Y(ser.base);
+    s += '<line class="today-sep" x1="' + xNow.toFixed(1) + '" y1="' + padT + '" x2="' + xNow.toFixed(1) + '" y2="' + (padT + ph) + '"></line>';
+
+    /* 과거~현재 구간: 실측 집 자금 (실선 + 점) */
+    if (hasHist) {
+      var hd = '';
+      for (var i = 0; i <= hm; i++) {
+        hd += (i === 0 ? 'M' : 'L') + X(i).toFixed(1) + ' ' + Y(hist[i].actual).toFixed(1) + ' ';
+      }
+      s += '<path class="hist-line" d="' + hd + '"></path>';
+      for (var j = 0; j <= hm; j++) {
+        s += '<circle class="hist-dot' + (j === hm ? ' now' : '') + '" cx="' + X(j).toFixed(1) + '" cy="' + Y(hist[j].actual).toFixed(1) + '" r="' + (j === hm ? 4.8 : 2.4) + '"></circle>';
+      }
+      s += '<text class="pt-label" x="' + (X(0) + 3).toFixed(1) + '" y="' + (Y(hist[0].actual) + 15).toFixed(1) + '" font-size="9.5" style="paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">' + esc(fmtMan(hist[0].actual)) + '</text>';
+    } else {
+      s += '<circle class="hist-dot now" cx="' + X(0).toFixed(1) + '" cy="' + Y(ser.base).toFixed(1) + '" r="4.8"></circle>';
     }
-    s += '<path class="need-line" d="' + nd + '"></path>';
-    s += '<path class="cur-line" d="' + cd + '"></path>';
-    s += '<circle class="cur-dot" cx="' + X(0).toFixed(1) + '" cy="' + Y(ser.cur[0]).toFixed(1) + '" r="4.5"></circle>';
-    s += '<circle class="cur-dot" cx="' + X(n).toFixed(1) + '" cy="' + Y(ser.cur[n]).toFixed(1) + '" r="4.5"></circle>';
-    s += '<text class="pt-label" x="' + (X(0) + 4).toFixed(1) + '" y="' + (Y(ser.cur[0]) + 16).toFixed(1) + '" font-size="9.5">지금 ' + esc(fmtMan(ser.cur[0])) + '</text>';
-    var endLabel = fmtMan(ser.end) + (ser.short > 0 ? ' (' + esc(fmtMan(ser.short)) + ' 부족)' : ' (목표 +' + esc(fmtMan(-ser.short)) + ')');
-    s += '<text class="pt-label" x="' + (X(n) - 2).toFixed(1) + '" y="' + (Y(ser.cur[n]) - 10).toFixed(1) + '" text-anchor="end" font-size="9.5">' + esc(endLabel) + '</text>';
-    s += '<text class="goal-label" x="' + (padL + 2) + '" y="' + (yg - 4).toFixed(1) + '" font-size="9" style="fill:var(--quiet)">목표 ' + esc(fmtMan(ser.goal)) + '</text>';
-    var labels = h.labels || [], lm = h.labelMonths || [];
-    labels.forEach(function (lb, i) {
-      var mi = (lm[i] != null) ? lm[i] : i;
-      var anchor = mi === 0 ? 'start' : (mi === n ? 'end' : 'middle');
-      s += '<text x="' + X(mi).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="' + anchor + '" font-size="9.5">' + esc(lb) + '</text>';
+
+    /* 현재~미래 구간: 월 저축 예상선 (점선) */
+    var cd = '';
+    for (var k = 0; k <= n; k++) {
+      cd += (k === 0 ? 'M' : 'L') + X(hm + k).toFixed(1) + ' ' + Y(ser.cur[k]).toFixed(1) + ' ';
+    }
+    s += '<path class="exp-line" d="' + cd + '"></path>';
+    s += '<circle class="exp-dot" cx="' + X(N).toFixed(1) + '" cy="' + Y(ser.cur[n]).toFixed(1) + '" r="3.4"></circle>';
+
+    /* 오늘 · 최종 예상 라벨 */
+    var nowLabel = '오늘 ' + fmtMan(hasHist ? hist[hm].actual : ser.base);
+    s += '<text class="pt-label" x="' + (xNow - 3).toFixed(1) + '" y="' + (yNow - 12).toFixed(1) + '" text-anchor="end" font-size="9.5" style="paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">' + esc(nowLabel) + '</text>';
+    var endLabel = fmtMan(ser.end) + (ser.short > 0 ? ' (' + fmtMan(ser.short) + ' 부족)' : ' (목표 +' + fmtMan(-ser.short) + ')');
+    s += '<text class="pt-label" x="' + (X(N) - 1).toFixed(1) + '" y="' + (Y(ser.cur[n]) - 9).toFixed(1) + '" text-anchor="end" font-size="9.5" style="paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">' + esc(endLabel) + '</text>';
+
+    /* X축: 과거 시작·중간 + Firestore labels(현재→미래) */
+    var ticks = [];
+    var minGap = Math.ceil(46 / (pw / N));
+    function addTick(i, lb, force) {
+      if (i < 0 || i > N || !lb) return;
+      for (var z = 0; z < ticks.length; z++) {
+        if (ticks[z].i === i) return;
+        if (!force && Math.abs(ticks[z].i - i) < minGap) return;
+      }
+      ticks.push({ i: i, label: String(lb) });
+    }
+    (h.labels || []).forEach(function (lb, i) {
+      var lm = (h.labelMonths || [])[i];
+      addTick(hm + (lm != null ? Number(lm) : i), lb, true);
+    });
+    if (hasHist) {
+      addTick(0, hist[0].month, true);
+      var midh = Math.floor(hm / 2);
+      if (midh > 0 && midh < hm) addTick(midh, hist[midh].month, false);
+    }
+    ticks.sort(function (a, b) { return a.i - b.i; });
+    ticks.forEach(function (t) {
+      var anc = t.i === 0 ? 'start' : (t.i === N ? 'end' : 'middle');
+      s += '<text x="' + X(t.i).toFixed(1) + '" y="' + (H - 9) + '" text-anchor="' + anc + '" font-size="9.5">' + esc(t.label) + '</text>';
     });
     s += '<line class="speed-cross" x1="0" y1="' + padT + '" x2="0" y2="' + (padT + ph) + '" style="display:none"></line>';
-    s += '<circle class="speed-hot" r="4.5" cx="0" cy="0" style="display:none;fill:#14B8A6"></circle>';
+    s += '<circle class="speed-hot" r="4.5" cx="0" cy="0" style="display:none;fill:#0D9488"></circle>';
     s += '<rect class="chart-hit" x="' + padL + '" y="' + padT + '" width="' + pw + '" height="' + ph + '" fill="transparent"></rect>';
+    var histLegend = hasHist ? ('<span><i style="background:#0D9488"></i>실측 (' + esc(hist[0].month) + '~' + esc(hist[hm].month) + ')</span>') : '';
     el.innerHTML = '<svg class="chart-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="2028년 7월 내 집 마련 추세선">' + s + '</svg>' +
       '<div class="chart-tip" role="status"></div>' +
       '<div class="chart-legend">' +
-      '<span><i style="background:#14B8A6"></i>현재 (월 ' + esc(fmtMan(ser.add)) + ')</span>' +
-      '<span><i style="background:#F97316"></i>필요 (월 ' + esc(fmtMan(ser.needPace)) + ')</span>' +
+      histLegend +
+      '<span><i class="dash" style="border-top-color:#0D9488"></i>예상 (월 ' + esc(fmtMan(ser.add)) + ')</span>' +
       '<span><i style="background:var(--text)"></i>목표 ' + esc(fmtMan(ser.goal)) + '</span>' +
       '</div>';
     var svg = el.querySelector('svg'), tip = el.querySelector('.chart-tip');
     var cross = svg.querySelector('.speed-cross'), hot = svg.querySelector('.speed-hot');
     function hide() { cross.style.display = 'none'; hot.style.display = 'none'; tip.classList.remove('show'); }
+    function signedMan(v) { return (v > 0 ? '+' : (v < 0 ? '-' : '')) + fmtMan(Math.abs(v)); }
     function show(clientX) {
       var r = svg.getBoundingClientRect();
       var vx = (clientX - r.left) / r.width * W;
-      var i = clamp(Math.round((vx - padL) / pw * n), 0, n);
+      var i = clamp(Math.round((vx - padL) / pw * N), 0, N);
       var cx = X(i);
+      var isPast = hasHist && i <= hm;
+      var val = isPast ? hist[i].actual : ser.cur[Math.max(0, i - hm)];
       cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.style.display = '';
-      hot.setAttribute('cx', cx); hot.setAttribute('cy', Y(ser.cur[i])); hot.style.display = '';
-      tip.innerHTML = '<div class="tip-day">' + (i === 0 ? '지금' : (i + '개월 후')) + '</div>' +
-        '<div class="tip-row"><i style="background:#14B8A6"></i>현재 <b>' + esc(fmtMan(ser.cur[i])) + '</b></div>' +
-        '<div class="tip-row"><i style="background:#F97316"></i>필요 <b>' + esc(fmtMan(ser.need[i])) + '</b></div>';
+      hot.setAttribute('cx', cx); hot.setAttribute('cy', Y(val)); hot.style.display = '';
+      var html;
+      if (isPast) {
+        html = '<div class="tip-day">' + esc(hist[i].month) + (i === hm ? ' · 오늘' : '') + '</div>' +
+          '<div class="tip-row"><i style="background:#0D9488"></i>실측 집 자금 <b>' + esc(fmtMan(val)) + '</b></div>' +
+          (i > 0 ? '<div class="tip-row"><i style="background:transparent"></i>전월 대비 <b>' + esc(signedMan(val - hist[i - 1].actual)) + '</b></div>' : '');
+        if (i === hm) {
+          html += '<div class="tip-row"><i class="dash" style="border-top-color:#0D9488;height:0"></i>예상 (월 ' + esc(fmtMan(ser.add)) + ') <b>' + esc(fmtMan(ser.cur[0])) + '</b></div>';
+        }
+      } else {
+        var off = i - hm;
+        var fm = monthAdd(hasHist ? hist[hm].month : '', off);
+        html = '<div class="tip-day">' + (fm ? esc(fm) + ' · ' : '') + off + '개월 후</div>' +
+          '<div class="tip-row"><i style="background:#0D9488"></i>예상 (월 ' + esc(fmtMan(ser.add)) + ') <b>' + esc(fmtMan(ser.cur[off])) + '</b></div>' +
+          '<div class="tip-row"><i style="background:var(--text)"></i>목표 ' + esc(fmtMan(ser.goal)) + '</div>';
+      }
+      tip.innerHTML = html;
       tip.style.left = clamp(cx / W * 100, 22, 78) + '%';
       tip.classList.add('show');
     }
@@ -1856,7 +1942,9 @@
     /* 내 집 마련 추세선 */
     html += '<section class="card" id="card-housing">' +
       '<div class="card-head"><div><h2 class="card-title">' + esc((hv.goalDate || '').replace('-', '.') || '') + ' 내 집 마련 추세선</h2>' +
-      '<p class="card-sub">지금 ' + esc(manFromWon(hv.current)) + ' → 목표 ' + esc(manFromWon(hv.goal)) + ' · 월 ' + esc(manFromWon(hv.monthlySaving)) + ' 저축 (연 ' + ((Number(hv.annualRate) || 0) * 100).toFixed(0) + '%)</p></div></div>' +
+      '<p class="card-sub">지금 ' + esc(manFromWon(hv.current)) + ' → 목표 ' + esc(manFromWon(hv.goal)) + ' · 월 ' + esc(manFromWon(hv.monthlySaving)) + ' 저축 (연 ' + ((Number(hv.annualRate) || 0) * 100).toFixed(0) + '%)</p>' +
+      (ser.hist.length >= 2 ? '<p class="card-sub" id="housing-basis">과거 ' + ser.hm + '개월 실측은 뱅크샐러드 가계부 월별 순저축(수입−지출)을 현재 집 자금에서 역산 · 주식 평가손익 제외</p>' : '') +
+      '</div></div>' +
       '<div id="chart-housing" class="chart-wrap"></div>' +
       '<div class="donut-note">' + esc(String(hv.months || '')) + '개월 후 예상 ' + esc(fmtMan(ser.end)) + ' · ' +
       (ser.short > 0 ? ('약 ' + esc(fmtMan(ser.short)) + ' 부족') : ('목표 +' + esc(fmtMan(-ser.short)))) +
