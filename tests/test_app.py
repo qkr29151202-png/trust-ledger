@@ -129,6 +129,8 @@ SHARED = {
          'amount': 6000000, 'note': '중도 인출 어려움', 'color': '#7C3AED'},
         {'key': 'test-r2', 'group': 'retirement', 'type': 'pension', 'name': '연저펀·ISA',
          'amount': 4000000, 'note': '중도 인출 어려움', 'color': '#EC4899'},
+        {'key': 'test-l1', 'group': 'living', 'kind': 'living', 'excludeFromHousing': True, 'type': 'cash',
+         'name': '테스트 생활비 통장', 'amount': 1234567, 'note': '생활비 · 고정지출 · 카드대금', 'color': '#F43F5E'},
     ],
     'guide': ['테스트 공동 가이드 1', '테스트 공동 가이드 2'],
     'transactions': [
@@ -391,6 +393,16 @@ with sync_playwright() as p:
           and page.locator('#banner-note').count() == 0
           and '자동 반영' not in page.inner_text('body'), page.inner_text('#topbar-sub'))
     check('C6 자산 탭 넘침 0', overflow(page) == 0)
+    lv = page.inner_text('#card-living-accounts')
+    check('C1c 생활비 통장은 집 자금 제외 별도 카드 · 정확 금액 · 총 자산 미합산',
+          page.locator('#card-living-accounts .acct-card').count() == 1
+          and '테스트 생활비 통장' in lv and '1,234,567원' in lv
+          and '집 자금 제외 · 생활비' in lv and '집 자금 제외' in lv
+          and '120만' not in page.inner_text('#card-accounts')
+          and '1,234,567' not in page.inner_text('#card-accounts')
+          and '6,000만' in page.inner_text('#card-assets-donut')
+          and '5,000만' in page.inner_text('#card-housing'),
+          (lv[:160], page.inner_text('#card-assets-donut')[:120]))
     page.locator('#chart-housing').scroll_into_view_if_needed()
     page.wait_for_timeout(150)
     hbox = page.locator('#chart-housing svg').bounding_box()

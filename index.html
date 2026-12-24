@@ -354,6 +354,7 @@
   .tag.rate { color: var(--good); background: var(--good-soft); }
   .tag.dday { color: var(--accent); background: var(--accent-soft); }
   html[data-theme="light"] .tag.dday { color: #2D6A00; }
+  .tag.living { color: var(--warn); background: var(--warn-soft); }
   .acct-sub { margin-top: 6px; font-size: 11px; color: var(--quiet); font-weight: 600; line-height: 1.45; }
   .acct-sub b { font-family: var(--font-num); color: var(--good); font-weight: 900; }
 
@@ -1939,6 +1940,44 @@
 
     var html = '';
 
+    /* 계좌 (생활비 통장은 집 자금·전체 자산 합계에서 제외) */
+    var accounts = shared.accounts || [];
+    function isLivingAcct(a) { return !!a && (a.group === 'living' || a.kind === 'living' || a.excludeFromHousing === true); }
+    var living = accounts.filter(isLivingAcct);
+    var savings = accounts.filter(function (a) { return a.group === 'savings'; });
+    var deposits = savings.filter(function (a) { return a.type === 'deposit'; });
+    var parkings = savings.filter(function (a) { return a.type !== 'deposit'; });
+    var others = accounts.filter(function (a) { return a.group !== 'savings' && a.group !== 'retirement' && !isLivingAcct(a); });
+    var pensions = accounts.filter(function (a) { return a.group === 'retirement'; });
+    function sumAmt(arr) { return arr.reduce(function (s, a) { return s + (Number(a.amount) || 0); }, 0); }
+    var interestTotal = deposits.reduce(function (s, a) { return s + (Number(a.interestAfterTax) || 0); }, 0);
+    var today = m.today || '';
+
+    function acctRow(a) {
+      var livingAcct = isLivingAcct(a);
+      var tags = '';
+      if (livingAcct) {
+        tags = '<div class="acct-tags"><span class="tag living">집 자금 제외 · 생활비</span></div>' +
+          (a.note ? '<div class="acct-sub">' + esc(a.note) + '</div>' : '');
+      } else if (a.type === 'deposit') {
+        var dd = dayDiff(today, a.maturity);
+        tags = '<div class="acct-tags">' +
+          '<span class="tag rate">연 ' + Number(a.ratePct).toFixed(2) + '%</span>' +
+          '<span class="tag">' + esc(String(a.termMonths || '')) + '개월</span>' +
+          '<span class="tag">' + esc(String(a.maturity || '').replace(/-/g, '.')) + ' 만기</span>' +
+          (dd != null ? '<span class="tag dday">D-' + dd + '</span>' : '') +
+          '</div>' +
+          '<div class="acct-sub">' + esc(String(a.start || '').replace(/-/g, '.')) + ' 가입 · 만기 예상 세후이자 <b>+' + esc(won(a.interestAfterTax)) + '</b>' +
+          (a.interestPreTax ? ' (세전 ' + esc(won(a.interestPreTax)) + ')' : '') + '</div>';
+      } else {
+        if (a.note) tags = '<div class="acct-sub">' + esc(a.note) + '</div>';
+      }
+      return '<div class="acct-card' + (livingAcct ? ' living' : '') + '" data-account="' + esc(a.key || '') + '">' +
+        '<div class="acct-top"><span class="acct-dot" style="background:' + esc(a.color || '#888') + '"></span>' +
+        '<span class="acct-name">' + esc(a.name) + '</span>' +
+        '<span class="acct-amt">' + esc(livingAcct ? won(a.amount) : manFromWon(a.amount)) + '</span></div>' + tags + '</div>';
+    }
+
     /* 내 집 마련 추세선 */
     html += '<section class="card" id="card-housing">' +
       '<div class="card-head"><div><h2 class="card-title">' + esc((hv.goalDate || '').replace('-', '.') || '') + ' 내 집 마련 추세선</h2>' +
@@ -1960,6 +1999,17 @@
       '<div class="donut-note">목표 ' + esc(manFromWon(hv.goal)) + '까지 ' + esc(manFromWon((hv.goal || 0) - (hv.current || 0))) + ' 남음</div>' +
       '</section>';
 
+    /* 생활비 · 고정지출 통장 (집 자금·전체 자산 합계와 분리) */
+    if (living.length) {
+      html += '<section class="card" id="card-living-accounts">' +
+        '<div class="card-head"><div><h2 class="card-title">생활비 · 고정지출 통장</h2>' +
+        '<p class="card-sub">월세 · 관리비 · 카드대금 출금용 · 집 자금과 전체 자산 합계에는 넣지 않아요</p></div>' +
+        '<span class="chip warn">집 자금 제외</span></div>' +
+        '<div class="acct-list">' + living.map(acctRow).join('') + '</div>' +
+        '<div class="donut-detail">집 자금 ' + esc(manFromWon(hv.current)) + ' · 전체 자산 ' + esc(manFromWon(total)) + ' 에는 미포함</div>' +
+        '</section>';
+    }
+
     /* 매수 시점 대비 주식 수익률 추이 (Firestore stockChart 전용 · 수치 하드코딩 없음) */
     var sc = shared.stockChart || {};
     if (sc.dates && sc.dates.length && sc.posco && sc.etf) {
@@ -1976,37 +2026,6 @@
     }
 
     /* 계좌별 잔고 & 예금 만기 */
-    var accounts = shared.accounts || [];
-    var savings = accounts.filter(function (a) { return a.group === 'savings'; });
-    var deposits = savings.filter(function (a) { return a.type === 'deposit'; });
-    var parkings = savings.filter(function (a) { return a.type !== 'deposit'; });
-    var others = accounts.filter(function (a) { return a.group !== 'savings' && a.group !== 'retirement'; });
-    var pensions = accounts.filter(function (a) { return a.group === 'retirement'; });
-    function sumAmt(arr) { return arr.reduce(function (s, a) { return s + (Number(a.amount) || 0); }, 0); }
-    var interestTotal = deposits.reduce(function (s, a) { return s + (Number(a.interestAfterTax) || 0); }, 0);
-    var today = m.today || '';
-
-    function acctRow(a) {
-      var tags = '';
-      if (a.type === 'deposit') {
-        var dd = dayDiff(today, a.maturity);
-        tags = '<div class="acct-tags">' +
-          '<span class="tag rate">연 ' + Number(a.ratePct).toFixed(2) + '%</span>' +
-          '<span class="tag">' + esc(String(a.termMonths || '')) + '개월</span>' +
-          '<span class="tag">' + esc(String(a.maturity || '').replace(/-/g, '.')) + ' 만기</span>' +
-          (dd != null ? '<span class="tag dday">D-' + dd + '</span>' : '') +
-          '</div>' +
-          '<div class="acct-sub">' + esc(String(a.start || '').replace(/-/g, '.')) + ' 가입 · 만기 예상 세후이자 <b>+' + esc(won(a.interestAfterTax)) + '</b>' +
-          (a.interestPreTax ? ' (세전 ' + esc(won(a.interestPreTax)) + ')' : '') + '</div>';
-      } else {
-        if (a.note) tags = '<div class="acct-sub">' + esc(a.note) + '</div>';
-      }
-      return '<div class="acct-card" data-account="' + esc(a.key || '') + '">' +
-        '<div class="acct-top"><span class="acct-dot" style="background:' + esc(a.color || '#888') + '"></span>' +
-        '<span class="acct-name">' + esc(a.name) + '</span>' +
-        '<span class="acct-amt">' + esc(manFromWon(a.amount)) + '</span></div>' + tags + '</div>';
-    }
-
     html += '<section class="card" id="card-accounts">' +
       '<div class="card-head"><div><h2 class="card-title">계좌별 잔고 & 예금 만기</h2>' +
       '<p class="card-sub">예금·파킹 ' + esc(manFromWon(sumAmt(savings))) + ' · 만기 예상 세후이자 합계 +' + esc(won(interestTotal)) + '</p></div></div>' +

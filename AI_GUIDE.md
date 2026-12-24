@@ -75,14 +75,15 @@
 
 | 필드 | 설명 |
 |---|---|
-| `key`, `name`, `amount`(원), `color`, `note` | 공통. `group` 은 `savings` \| `other` \| `retirement` |
+| `key`, `name`, `amount`(원), `color`, `note` | 공통. `group` 은 `savings` \| `other` \| `retirement` \| `living` |
 | `type` | `deposit`(정기예금) · `parking`(수시) · `stock` · `deposit-etc` · `cash` · `pension` |
 | `ratePct` | 정기예금 연이율(%) — 예: `3.6` |
 | `start`, `maturity` | `YYYY-MM-DD` |
 | `termMonths`, `days` | 개월 수, 실제 일수 |
 | `interestPreTax`, `interestAfterTax` | 만기 예상 이자(원). 세후는 이자소득세 15.4% 적용값이 기본 |
+| `group: "living"` (또는 `kind: "living"`, `excludeFromHousing: true`) | **생활비·고정지출·카드대금 통장**. 집·자산 탭의 `생활비 · 고정지출 통장` 별도 카드에 원 단위 금액과 `집 자금 제외 · 생활비` 배지로 표시된다. `housing.current`·`assets.*`·`assets.total` 합계에 절대 넣지 않는다 |
 
-`assets.items` 의 `예금·파킹` 항목 합계는 `accounts` 중 `group: "savings"` 합계와 같아야 한다. `assets.items` 합계·`assets.groups` 합계·`assets.total` 도 서로 같아야 한다.
+`assets.items` 의 `예금·파킹` 항목 합계는 `accounts` 중 `group: "savings"` 합계와 같아야 한다. `assets.items` 합계·`assets.groups` 합계·`assets.total` 도 서로 같아야 한다. `group: "living"` 계좌는 이 합계와 `housing.current` 에서 제외한다.
 
 `stockChart` 항목 (`update-stocks` 명령이 생성·갱신)
 
