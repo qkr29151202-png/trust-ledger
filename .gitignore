@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+tests/shots/
+tests/test_output.txt
+seed*.json

@@ -1,0 +1,399 @@
+#!/usr/bin/env python3
+"""신뢰의 가계부 저장소 자가검증 — 합성(가짜) 데이터 · 외부 Firestore 쓰기 없음
+
+Playwright 로 로컬 index.html 을 열고 firestore.googleapis.com 요청을 메모리 가짜 Firestore로 가로채
+잠금 화면 → PIN 인증 → 4탭(도협) → 아내 최초 PIN 설정 → 3탭 전용(개인용돈 미노출),
+5회 실패 30초 잠금, 다크/라이트, 인증 전 Firestore 미호출을 확인한다.
+
+    python3 tests/test_app.py
+"""
+import copy
+import functools
+import http.server
+import json
+import os
+import re
+import socketserver
+import threading
+
+from playwright.sync_api import sync_playwright
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+SHOTS = os.path.join(HERE, 'shots')
+os.makedirs(SHOTS, exist_ok=True)
+
+PROJECT = 'fitness-log-bf1c3'
+
+# ---------------------------------------------------------------------------
+# 합성 데이터 (실제 가계부 수치 아님)
+# ---------------------------------------------------------------------------
+SHARED = {
+    'schemaVersion': 1,
+    'updatedAt': '2027-01-20T09:00:00+09:00',
+    'meta': {
+        'title': '신뢰의 가계부', 'month': '2027-01', 'today': '2027-01-20', 'dataThrough': '2027-01-19',
+        'daysInMonth': 31, 'householdIncome': 5000000, 'savingsTarget': 1000000, 'variableBudget': 800000,
+        'periodNote': '1/1~19 원장 기준 (테스트)', 'note': '합성 데이터로 동작 확인',
+    },
+    'jointVariable': {
+        'budget': 800000, 'used': 400000, 'day': 19,
+        'dailyCumMan': [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 40],
+        'categories': [
+            {'key': 'food', 'name': '식비·배달', 'amount': 250000, 'color': '#EF4444'},
+            {'key': 'transport', 'name': '교통·철도', 'amount': 100000, 'color': '#8B5CF6'},
+            {'key': 'living', 'name': '쇼핑·생활', 'amount': 50000, 'color': '#3B82F6'},
+        ],
+    },
+    'fixedExpenses': {
+        'total': 1500000,
+        'groups': [
+            {'key': 'rent', 'name': '월세', 'amount': 700000, 'color': '#0284C7'},
+            {'key': 'phone', 'name': '통신비', 'amount': 100000, 'color': '#0EA5E9'},
+            {'key': 'ins', 'name': '보험', 'amount': 200000, 'color': '#6366F1'},
+            {'key': 'etc', 'name': '기타 고정', 'amount': 500000, 'color': '#94A3B8'},
+        ],
+        'items': [
+            {'name': '월세', 'amount': 700000}, {'name': '통신비', 'amount': 100000},
+            {'name': '보험', 'amount': 200000}, {'name': '기타 고정', 'amount': 500000},
+        ],
+    },
+    'cards': [
+        {'key': 'a', 'name': '예시 카드 A', 'shortName': 'A', 'used': 120000, 'target': 200000, 'note': '테스트 카드', 'color': '#2563EB'},
+        {'key': 'b', 'name': '예시 카드 B', 'shortName': 'B', 'used': 45000, 'target': None, 'note': '무실적 카드', 'color': '#0D9488'},
+    ],
+    'recentTrend': {
+        'months': ['10월', '11월', '12월', '1월'],
+        'totalMan': [300, 320, 310, 280], 'variableMan': [90, 70, 80, 60], 'targetMan': 80,
+    },
+    'housing': {
+        'current': 50000000, 'goal': 100000000, 'monthlySaving': 1000000, 'annualRate': 0.02, 'months': 36,
+        'labels': ['27.01', '28.01', '29.01', '30.01'], 'labelMonths': [0, 12, 24, 36], 'goalDate': '2030-01',
+    },
+    'assets': {
+        'total': 60000000,
+        'groups': [
+            {'key': 'housing', 'name': '집 자금', 'amount': 50000000, 'color': '#0F766E'},
+            {'key': 'retirement', 'name': '연금·ISA', 'amount': 10000000, 'color': '#6D28D9'},
+        ],
+        'items': [
+            {'key': 'savings', 'name': '예금·파킹', 'amount': 20000000, 'color': '#0D9488',
+             'sub': '테스트예금 1,000만 + 수시 1,000만'},
+            {'key': 'stock', 'name': '테스트 주식 100주', 'amount': 20000000, 'color': '#2563EB'},
+            {'key': 'deposit', 'name': '보증금', 'amount': 5000000, 'color': '#F59E0B'},
+            {'key': 'checking', 'name': '입출금', 'amount': 5000000, 'color': '#10B981'},
+            {'key': 'dc', 'name': 'DC형', 'amount': 6000000, 'color': '#7C3AED'},
+            {'key': 'isa', 'name': '연저펀·ISA', 'amount': 4000000, 'color': '#EC4899'},
+        ],
+    },
+    'accounts': [
+        {'key': 'test-d1', 'group': 'savings', 'type': 'deposit', 'name': '테스트은행 정기예금 ① (6개월)',
+         'amount': 10000000, 'ratePct': 3.0, 'start': '2027-01-20', 'maturity': '2027-07-20', 'termMonths': 6,
+         'days': 181, 'interestPreTax': 150000, 'interestAfterTax': 126900, 'note': '테스트 예금', 'color': '#0D9488'},
+        {'key': 'test-p1', 'group': 'savings', 'type': 'parking', 'name': '테스트 수시 입금',
+         'amount': 10000000, 'note': '수시 입출금', 'color': '#0F766E'},
+        {'key': 'test-s1', 'group': 'other', 'type': 'stock', 'name': '테스트 주식 100주',
+         'amount': 20000000, 'note': '평가액', 'color': '#2563EB'},
+        {'key': 'test-o1', 'group': 'other', 'type': 'deposit-etc', 'name': '보증금',
+         'amount': 5000000, 'note': '보증금', 'color': '#F59E0B'},
+        {'key': 'test-c1', 'group': 'other', 'type': 'cash', 'name': '입출금',
+         'amount': 5000000, 'note': '생활비', 'color': '#10B981'},
+        {'key': 'test-r1', 'group': 'retirement', 'type': 'pension', 'name': 'DC형',
+         'amount': 6000000, 'note': '중도 인출 어려움', 'color': '#7C3AED'},
+        {'key': 'test-r2', 'group': 'retirement', 'type': 'pension', 'name': '연저펀·ISA',
+         'amount': 4000000, 'note': '중도 인출 어려움', 'color': '#EC4899'},
+    ],
+    'guide': ['테스트 공동 가이드 1', '테스트 공동 가이드 2'],
+    'transactions': [
+        {'id': 't-0119-01', 'date': '2027-01-19', 'where': '예시 상호', 'category': '식비·배달', 'amount': 12500},
+        {'id': 't-0118-01', 'date': '2027-01-18', 'where': '예시 카페', 'category': '식비·배달', 'amount': 4800},
+    ],
+}
+
+PRIVATE = {
+    'schemaVersion': 1, 'updatedAt': '2027-01-20T09:00:00+09:00', 'role': 'dohyeob', 'pin': '1357',
+    'personalAllowance': {
+        'budget': 200000, 'used': 150000, 'day': 19,
+        'dailyCumMan': [1, 2, 3, 5, 6, 8, 9, 10, 11, 12, 13, 14, 14.5, 15, 15, 15, 15, 15, 15],
+        'categories': [
+            {'key': 'snack', 'name': '간식', 'amount': 90000, 'color': '#8B5CF6'},
+            {'key': 'cafe', 'name': '카페', 'amount': 60000, 'color': '#F59E0B'},
+        ],
+        'details': [
+            {'name': '간식', 'amount': 90000, 'color': '#8B5CF6'},
+            {'name': '카페', 'amount': 60000, 'color': '#F59E0B'},
+        ],
+        'lunchMeal': {
+            'total': 12000, 'rule': '테스트 규칙: 평일 점심은 공동 지출로 분리',
+            'items': [{'date': '2027-01-05', 'time': '12:00', 'where': '테스트 식당', 'amount': 12000}],
+        },
+    },
+    'guide': ['테스트 개인 가이드'],
+}
+
+
+# ---------------------------------------------------------------------------
+# 가짜 Firestore
+# ---------------------------------------------------------------------------
+def to_fs(v):
+    if v is None:
+        return {'nullValue': None}
+    if isinstance(v, bool):
+        return {'booleanValue': v}
+    if isinstance(v, int):
+        return {'integerValue': str(v)}
+    if isinstance(v, float):
+        return {'integerValue': str(int(round(v)))} if abs(v - round(v)) < 1e-9 else {'doubleValue': v}
+    if isinstance(v, str):
+        return {'stringValue': v}
+    if isinstance(v, list):
+        return {'arrayValue': {'values': [to_fs(x) for x in v]}}
+    if isinstance(v, dict):
+        return {'mapValue': {'fields': {k: to_fs(x) for k, x in v.items()}}}
+    raise TypeError(type(v))
+
+
+def from_fs(v):
+    if 'stringValue' in v:
+        return v['stringValue']
+    if 'integerValue' in v:
+        return int(v['integerValue'])
+    if 'doubleValue' in v:
+        return float(v['doubleValue'])
+    if 'booleanValue' in v:
+        return bool(v['booleanValue'])
+    if 'nullValue' in v:
+        return None
+    if 'mapValue' in v:
+        return {k: from_fs(x) for k, x in (v['mapValue'].get('fields') or {}).items()}
+    if 'arrayValue' in v:
+        return [from_fs(x) for x in (v['arrayValue'].get('values') or [])]
+    return None
+
+
+class FakeFirestore:
+    def __init__(self):
+        self.docs = {
+            'ledger_shared/main': {'data': copy.deepcopy(SHARED), 'updateTime': '2027-01-20T00:00:00.000000Z'},
+            'ledger_private/dohyeob': {'data': copy.deepcopy(PRIVATE), 'updateTime': '2027-01-20T00:00:01.000000Z'},
+        }
+        self.log = []
+        self.seq = 0
+
+    def paths(self, kind):
+        return [e['path'] for e in self.log if kind in e['path']]
+
+    def handle(self, route):
+        req = route.request
+        url = req.url.split('?')[0]
+        entry = {'method': req.method, 'path': url}
+        self.log.append(entry)
+        if url.endswith(':commit'):
+            body = json.loads(req.post_data or '{}')
+            w = body['writes'][0]
+            path = w['update']['name'].split('/documents/', 1)[1]
+            data_in = {k: from_fs(v) for k, v in (w['update'].get('fields') or {}).items()}
+            cur = self.docs.get(path)
+            pre = (w.get('currentDocument') or {}).get('updateTime')
+            if pre and (not cur or cur['updateTime'] != pre):
+                return route.fulfill(status=409, content_type='application/json',
+                                     body=json.dumps({'error': {'code': 409, 'status': 'FAILED_PRECONDITION'}}))
+            mask = (w.get('updateMask') or {}).get('fieldPaths')
+            target = copy.deepcopy(cur['data']) if (mask and cur) else {}
+            for fp in (mask or data_in.keys()):
+                segs = [s.strip('`') for s in fp.split('.')]
+                src = data_in
+                for s in segs:
+                    src = src[s] if isinstance(src, dict) and s in src else None
+                dst = target
+                for s in segs[:-1]:
+                    dst = dst.setdefault(s, {})
+                dst[segs[-1]] = copy.deepcopy(src)
+            self.seq += 1
+            ut = f'2027-01-20T00:01:{self.seq:02d}.000000Z'
+            self.docs[path] = {'data': target, 'updateTime': ut}
+            entry['commit'] = True
+            return route.fulfill(status=200, content_type='application/json',
+                                 body=json.dumps({'writeResults': [{'updateTime': ut}], 'commitTime': ut}))
+        m = re.search(r'/documents/(.+)$', url)
+        path = m.group(1) if m else ''
+        doc = self.docs.get(path)
+        if not doc:
+            return route.fulfill(status=404, content_type='application/json', body='{}')
+        return route.fulfill(status=200, content_type='application/json', body=json.dumps({
+            'name': f'projects/{PROJECT}/databases/(default)/documents/{path}',
+            'fields': {k: to_fs(v) for k, v in doc['data'].items()},
+            'updateTime': doc['updateTime'],
+        }))
+
+
+# ---------------------------------------------------------------------------
+# 테스트
+# ---------------------------------------------------------------------------
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+
+httpd = socketserver.ThreadingTCPServer(('127.0.0.1', 0), functools.partial(Quiet, directory=REPO))
+port = httpd.server_address[1]
+threading.Thread(target=httpd.serve_forever, daemon=True).start()
+BASE = f'http://127.0.0.1:{port}/index.html'
+
+res = []
+
+
+def check(name, cond, extra=''):
+    res.append((name, bool(cond)))
+    print(('PASS ' if ok(cond) else 'FAIL ') + name + ((' — ' + str(extra)[:200]) if extra and not cond else ''))
+
+
+def ok(c):
+    return bool(c)
+
+
+def overflow(page):
+    return page.evaluate('() => document.documentElement.scrollWidth - window.innerWidth')
+
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(args=['--no-sandbox'])
+
+    # 정적 검사
+    src = open(os.path.join(REPO, 'index.html'), encoding='utf-8').read()
+    check('S1 robots noindex, nofollow', 'name="robots" content="noindex, nofollow"' in src)
+    check('S2 금액·PIN 하드코딩 없음(합성값·실값)', all(x not in src for x in ['50000000', '1357', '1억 4,414', '3388-16', '854952']))
+
+    fake = FakeFirestore()
+    ctx = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2,
+                              timezone_id='Asia/Seoul', locale='ko-KR')
+    ctx.route('**/firestore.googleapis.com/**', lambda route: fake.handle(route))
+    page = ctx.new_page()
+    errs = []
+    page.on('pageerror', lambda e: errs.append(str(e)))
+    page.on('console', lambda m: errs.append(m.text) if m.type == 'error' and 'favicon' not in m.text.lower() else None)
+    page.goto(BASE, wait_until='domcontentloaded')
+    page.wait_for_selector('#lock-screen', state='visible')
+    page.wait_for_timeout(350)
+
+    check('A1 초기 화면 = 잠금 화면 · 앱 숨김', page.locator('#app-screen').is_hidden() and page.locator('#lock-screen').is_visible())
+    check('A2 인증 전 Firestore 요청 0 · 패널 빈 상태 · 금액 미노출',
+          len(fake.log) == 0 and page.evaluate("() => ['summary','cards','assets','allowance'].every(k => document.getElementById('panel-' + k).innerHTML === '')")
+          and '5,000만' not in page.inner_text('body'))
+    page.fill('#pin-input', '0000')
+    page.click('#pin-submit')
+    page.wait_for_timeout(350)
+    check('A3 오답 1회 → 오류 · private 만 조회 · shared 미조회',
+          'PIN이 맞지 않아요' in page.inner_text('#pin-error') and len(fake.paths('private')) == 1 and len(fake.paths('shared')) == 0)
+    for _ in range(4):
+        page.fill('#pin-input', '0000')
+        page.click('#pin-submit')
+        page.wait_for_timeout(300)
+    check('A4 5회 실패 → 30초 잠금 · 입력 비활성',
+          page.locator('#pin-input').is_disabled() and '30초' in page.inner_text('#lockout-msg') and page.locator('#app-screen').is_hidden())
+    page.evaluate("() => localStorage.setItem('trust_ledger_pin_fail_v1', JSON.stringify({fails: 0, until: Date.now() - 1000}))")
+    page.reload(wait_until='domcontentloaded')
+    page.wait_for_selector('#pin-input', state='visible')
+    page.fill('#pin-input', '1357')
+    page.click('#pin-submit')
+    page.wait_for_selector('#app-screen:not([hidden])', timeout=10000)
+    page.wait_for_timeout(300)
+    check('A5 도협 PIN 성공 → 4탭 · 4월 개인용돈 포함', all(page.locator('#tab-' + t).is_visible() for t in ['summary', 'cards', 'assets', 'allowance']))
+    s = page.inner_text('#panel-summary')
+    check('A6 요약 값: 5,000만 · 50.0% · 공동 40만/80만 · 개인 15만/20만/75.0% + 차트 3종',
+          all(x in s for x in ['5,000만', '50.0%', '40만', '80만', '15만', '20만', '75.0%'])
+          and page.locator('#chart-joint-speed svg path.actual-line').count() == 1
+          and page.locator('#chart-personal-speed svg path.actual-line').count() == 1
+          and page.locator('#chart-trend svg rect.bar-total').count() == 4, s[:200])
+    check('A7 요약 넘침 0', overflow(page) == 0)
+    page.click('#tab-cards')
+    page.wait_for_timeout(200)
+    check('B1 카드 2종 · 공동 도넛 3조각 · 고정 도넛 4조각 · 지출 2건',
+          page.locator('.card-prog').count() == 2 and page.locator('#donut-joint .slice').count() == 3
+          and page.locator('#donut-fixed .slice').count() == 4 and page.locator('#card-tx .tx-item').count() == 2)
+    page.click('#tab-assets')
+    page.wait_for_timeout(200)
+    check('C1 자산: 추세선 · 이중 도넛 6+2조각 · 계좌 7개 · 테스트 예금 D-day/이자',
+          page.locator('#chart-housing svg path.cur-line').count() == 1 and page.locator('#donut-assets .slice').count() == 8
+          and page.locator('#card-accounts .acct-card').count() == 7
+          and '+126,900원' in page.inner_text('#card-accounts') and 'D-181' in page.inner_text('#card-accounts'))
+    page.click('#tab-allowance')
+    page.wait_for_timeout(200)
+    check('D1 내 용돈: 75.0% · 도넛 2조각 · 점심 12,000원', '75.0%' in page.inner_text('#panel-allowance')
+          and page.locator('#donut-personal .slice').count() == 2 and '12,000원' in page.inner_text('#panel-allowance'))
+    page.click('#theme-btn')
+    page.wait_for_timeout(150)
+    check('E1 라이트 전환', page.evaluate("() => document.documentElement.getAttribute('data-theme')") == 'light')
+    page.reload(wait_until='domcontentloaded')
+    page.wait_for_selector('#lock-screen', state='visible')
+    check('E2 새로고침 → 잠금 화면 먼저 · 라이트 유지',
+          page.locator('#app-screen').is_hidden() and page.evaluate("() => document.documentElement.getAttribute('data-theme')") == 'light')
+    page.fill('#pin-input', '1357')
+    page.click('#pin-submit')
+    page.wait_for_selector('#app-screen:not([hidden])', timeout=10000)
+    page.wait_for_timeout(200)
+    page.click('#lock-btn')
+    page.wait_for_timeout(150)
+    check('E3 🔒 잠금 → 잠금 화면 · 패널 비움', page.locator('#lock-screen').is_visible()
+          and page.evaluate("() => document.getElementById('panel-summary').innerHTML === ''"))
+    page.screenshot(path=os.path.join(SHOTS, 'test_lock_light.png'))
+    ctx.close()
+
+    # 아내 모드
+    fake2 = FakeFirestore()
+    ctx2 = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2,
+                               timezone_id='Asia/Seoul', locale='ko-KR')
+    ctx2.route('**/firestore.googleapis.com/**', lambda route: fake2.handle(route))
+    page2 = ctx2.new_page()
+    errs2 = []
+    page2.on('pageerror', lambda e: errs2.append(str(e)))
+    page2.on('console', lambda m: errs2.append(m.text) if m.type == 'error' and 'favicon' not in m.text.lower() else None)
+    page2.goto(BASE + '?role=wife', wait_until='domcontentloaded')
+    page2.wait_for_selector('#lock-screen', state='visible')
+    page2.wait_for_timeout(300)
+    check('G1 ?role=wife · 인증 전 요청 0 · 최초 설정 버튼', page2.get_attribute('#role-chip-wife', 'aria-pressed') == 'true'
+          and len(fake2.log) == 0 and page2.locator('#wife-setup-btn').is_visible())
+    page2.click('#wife-setup-btn')
+    page2.wait_for_selector('#setup-form:not([hidden])')
+    page2.wait_for_timeout(150)
+    check('G2 최초 설정 문구 · shared 1회만 조회 · private 0 · 데이터 미렌더링',
+          '처음 오셨네요!' in page2.inner_text('#setup-form') and '사용하실 4자리 PIN을 설정해 주세요' in page2.inner_text('#setup-form')
+          and len(fake2.paths('shared')) == 1 and len(fake2.paths('private')) == 0 and page2.locator('#app-screen').is_hidden())
+    page2.fill('#setup-pin', '2468')
+    page2.fill('#setup-pin2', '2468')
+    page2.click('#setup-submit')
+    page2.wait_for_selector('#app-screen:not([hidden])', timeout=10000)
+    page2.wait_for_timeout(250)
+    wd = fake2.docs['ledger_shared/main']['data']
+    check('G3 PIN 해시 저장 · 평문 없음', bool(wd.get('wifePinHash')) and len(wd['wifePinHash']) == 64 and '2468' not in json.dumps(wd))
+    check('G4 아내 3탭 전용 · 개인용돈 미노출 · private 요청 0',
+          [t for t in ['summary', 'cards', 'assets', 'allowance'] if page2.locator('#tab-' + t).is_visible()] == ['summary', 'cards', 'assets']
+          and page2.locator('[data-check="personal"]').count() == 0 and page2.locator('#chart-personal-speed').count() == 0
+          and '개인용돈' not in page2.inner_text('#panel-summary') and '15만' not in page2.inner_text('body')
+          and len(fake2.paths('private')) == 0)
+    check('G5 아내 탭 넘침 0', overflow(page2) == 0)
+    page2.screenshot(path=os.path.join(SHOTS, 'test_wife_summary.png'))
+    ctx2.close()
+
+    ctx3 = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2,
+                               timezone_id='Asia/Seoul', locale='ko-KR')
+    ctx3.route('**/firestore.googleapis.com/**', lambda route: fake2.handle(route))
+    page3 = ctx3.new_page()
+    page3.goto(BASE + '?role=wife', wait_until='domcontentloaded')
+    page3.wait_for_selector('#lock-screen', state='visible')
+    page3.wait_for_timeout(250)
+    page3.fill('#pin-input', '2468')
+    page3.click('#pin-submit')
+    page3.wait_for_selector('#app-screen:not([hidden])', timeout=10000)
+    page3.wait_for_timeout(200)
+    check('G6 재접속: 본인 PIN 2468 → 3탭 · private 요청 0',
+          page3.locator('#tab-allowance').is_hidden() and page3.locator('#tab-summary').is_visible()
+          and len(fake2.paths('private')) == 0)
+    ctx3.close()
+
+    check('Z1 콘솔/페이지 에러 0', len(errs) == 0 and len(errs2) == 0, (errs[:2], errs2[:2]))
+    browser.close()
+
+fails = [n for n, good in res if not good]
+print('\n==== %d PASS / %d FAIL ====' % (len(res) - len(fails), len(fails)))
+raise SystemExit(1 if fails else 0)

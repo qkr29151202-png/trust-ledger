@@ -1,0 +1,148 @@
+# 신뢰의 가계부 — AI 가이드 (v1)
+
+이 문서는 **신뢰의 가계부**(`https://qkr29151202-png.github.io/trust-ledger/`)의 Firestore 구조와 데이터 반영 규격이다.
+다른 피클이 채팅·엑셀·캡처의 숫자를 앱에 반영할 때 먼저 읽는다. 구조가 바뀌면 `index.html` 의 `ai-guide-version` 을 올린다.
+
+## 0. 한눈에
+
+| 항목 | 값 |
+|---|---|
+| 앱 주소 | `https://qkr29151202-png.github.io/trust-ledger/` (아내 모드 `?role=wife`) |
+| Firestore 프로젝트 | `fitness-log-bf1c3` (득근득근과 같은 프로젝트 · 테스트 모드 규칙 만료 `2027-01-21`) |
+| 공유 문서 | `ledger_shared/main` — 3탭(요약·지출/카드·집/자산) 데이터 + 아내 PIN 해시 |
+| 도협 전용 문서 | `ledger_private/dohyeob` — 도협 PIN + 개인용돈 데이터 |
+| 반영 CLI | `scripts/ledger_quick.py` (저장소에 있음 · 이 문서와 같은 폴더) |
+| 화면 | `index.html` 한 파일 · 라이브러리 없음 · 인라인 SVG 차트 |
+
+## 1. 절대 규칙
+
+1. **화면·Firestore 어디에도 개인식별정보를 넣지 않는다** — 계좌번호, 실명(성 포함), 전화번호, 주소, 생년월일, 주민번호. 예금 구좌명은 `카뱅 정기예금 ① (6개월)` 처럼 번호·기간만 쓴다(계좌번호 금지).
+2. **`index.html` 소스에 실제 자산·지출 금액·PIN·계좌번호를 하드코딩하지 않는다**(주석·fallback 포함). 금액은 인증 후 Firestore에서만 읽는다.
+3. **개인용돈 데이터는 `ledger_private/dohyeob` 에만 둔다.** 공유 문서(`ledger_shared/main`)에 개인용돈 항목·합계·가이드·차트를 넣으면 아내 모드로도 보인다.
+4. **아내 PIN 평문을 저장하지 않는다.** 아내가 앱에서 직접 설정하며, 앱이 `wifePinSalt` + SHA-256(`salt:pin`)으로 `wifePinHash` 를 쓴다. 초기 상태를 유지하려면 `reset-wife-pin` 으로 해시 관련 필드를 지운다.
+5. **도협 PIN 은 `ledger_private/dohyeob.pin`** (문자열 4자리)에 있다. 값을 바꾸려면 `ledger_quick.py set-dohyeob-pin --pin ****`.
+6. 쓰기는 `ledger_quick.py` 로만 한다(부분 업데이트 + `updateTime` 선조건 + 재조회 검증). 문서 전체를 덮어쓰지 않는다.
+
+## 2. Firestore 스키마
+
+### 2.1 `ledger_shared/main`
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `schemaVersion` | number | 1 |
+| `updatedAt` | string(ISO) | 마지막 갱신 시각 (CLI가 자동으로 채움) |
+| `meta.title` | string | 화면 타이틀 |
+| `meta.month` | string | `YYYY-MM` |
+| `meta.today` | string | 기준일 `YYYY-MM-DD` (날짜 표기·D-day 계산에 사용) |
+| `meta.dataThrough` | string | 원장 반영 마지막 날 `YYYY-MM-DD` |
+| `meta.daysInMonth` | number | 그 달 일수(31) |
+| `meta.householdIncome` | number(원) | 부부 실수령 합계 — 고정지출 비율 계산 |
+| `meta.savingsTarget` | number(원) | 월 목표 저축 |
+| `meta.variableBudget` | number(원) | 공동 변동지출 월 한도 |
+| `meta.periodNote` | string | 상단 부제 (예: `12/1~23 원장 기준 · 12/24 확정 분류 반영`) |
+| `meta.note` | string | 상단 안내 배너 문구 |
+| `jointVariable.budget` | number(원) | 공동 변동지출 한도 |
+| `jointVariable.used` | number(원) | 누적 사용액 |
+| `jointVariable.day` | number | 누적이 반영된 마지막 일(예: 23) |
+| `jointVariable.dailyCumMan` | number[](만원) | 1일~day 일별 누적 배열 길이 `day`. 마지막 값 = `used/10000` |
+| `jointVariable.categories[]` | `{key, name, amount, color}` | 합계 = `used` |
+| `fixedExpenses.total` | number(원) | 확정 고정지출 합계 |
+| `fixedExpenses.groups[]` | `{key, name, amount, color}` | 도넛 조각 (합계 = total) |
+| `fixedExpenses.items[]` | `{name, amount}` | 세부 항목 (합계 = total) |
+| `cards[]` | `{key, name, shortName, used, target\|null, note, color}` | `target: null` 이면 "무실적" 카드 |
+| `recentTrend.months[]` | string[] | 최근 4개월 라벨 |
+| `recentTrend.totalMan[]` | number[](만원) | 월 총 지출 |
+| `recentTrend.variableMan[]` | number[](만원) | 월 순수 변동비 |
+| `recentTrend.targetMan` | number(만원) | 변동 목표선 |
+| `housing.current` | number(원) | 현재 집 자금 |
+| `housing.goal` | number(원) | 목표 집 자금 |
+| `housing.monthlySaving` | number(원) | 월 저축액 |
+| `housing.annualRate` | number | 연 이율(예: `0.02`) |
+| `housing.months` | number | 지금부터 목표 시점까지 개월 수 |
+| `housing.labels[]`, `labelMonths[]` | string[], number[] | X축 라벨과 위치(개월 인덱스) |
+| `housing.goalDate` | string | `YYYY-MM` (예: `2028-07`) |
+| `assets.total` | number(원) | 전체 자산 (groups·items 합계와 일치) |
+| `assets.groups[]` | `{key, name, amount, color}` | 이중 도넛 안쪽(보통 `집 자금` · `연금·ISA`) |
+| `assets.items[]` | `{key, name, amount, color, sub?}` | 이중 도넛 바깥쪽(6개 내외) |
+| `accounts[]` | 아래 참고 | 계좌별 잔고·예금 만기 카드 |
+| `guide[]` | string[] | 공동 지출 가이드 (아내 모드에도 보임) |
+| `transactions[]` | `{id, date, where, category, amount, note?}` | 주요 지출 내역(최신순). `add-tx`로 1건 추가 |
+| `wifePinAlgo/Salt/Hash/SetAt` | string | 아내 PIN 해시. **앱이 직접 쓴다. 손으로 넣지 않는다** (없으면 "처음 설정" 상태) |
+
+`accounts[]` 항목
+
+| 필드 | 설명 |
+|---|---|
+| `key`, `name`, `amount`(원), `color`, `note` | 공통. `group` 은 `savings` \| `other` \| `retirement` |
+| `type` | `deposit`(정기예금) · `parking`(수시) · `stock` · `deposit-etc` · `cash` · `pension` |
+| `ratePct` | 정기예금 연이율(%) — 예: `3.6` |
+| `start`, `maturity` | `YYYY-MM-DD` |
+| `termMonths`, `days` | 개월 수, 실제 일수 |
+| `interestPreTax`, `interestAfterTax` | 만기 예상 이자(원). 세후는 이자소득세 15.4% 적용값이 기본 |
+
+`assets.items` 의 `예금·파킹` 항목 합계는 `accounts` 중 `group: "savings"` 합계와 같아야 한다. `assets.items` 합계·`assets.groups` 합계·`assets.total` 도 서로 같아야 한다.
+
+### 2.2 `ledger_private/dohyeob`
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `schemaVersion` | number | 1 |
+| `updatedAt` | string(ISO) | |
+| `role` | string | `dohyeob` |
+| `pin` | string | 도협 PIN 4자리 (문자열, 앞자리 0 유지) |
+| `personalAllowance.budget` | number(원) | 월 개인용돈 한도 |
+| `personalAllowance.used` | number(원) | 누적 사용액 |
+| `personalAllowance.day` | number | 누적 마지막 일 |
+| `personalAllowance.dailyCumMan[]` | number[](만원) | 일별 누적(길이 = day, 마지막 = used/10000) |
+| `personalAllowance.categories[]` | `{key, name, amount, color}` | 개인용돈 도넛 (합계 = used) |
+| `personalAllowance.details[]` | `{name, amount, color, subitems?[{name, amount}]}` | 세부 내역 (합계 = used) |
+| `personalAllowance.lunchMeal` | `{total, rule, items[{date, time, where, amount}]}` | 평일 점심 식대(공동지출 분리) 안내 · `total` = items 합계 |
+| `guide[]` | string[] | 개인용돈 가이드 (요약 탭 가이드에 합쳐지고 아내 모드에서는 숨김) |
+
+### 2.3 앱이 계산해서 쓰는 값 (저장하지 않음)
+
+- 공동 변동 남은 한도 = `budget − used`, 사용률 = `used / budget`, **하루 허용액 = 남은 한도 ÷ (daysInMonth − day)**
+- `day`일 적정선 = `budget × day / daysInMonth`, 적정 대비 차이 = `used − 적정선`
+- 고정지출 비율 = `fixedExpenses.total / meta.householdIncome`
+- 내 집 마련 19개월 예상액: 매달 `잔액 = 잔액 × (1 + annualRate/12) + monthlySaving`
+- 예금 D-day = `meta.today` 기준 `maturity` 까지 남은 일수
+
+따라서 하루치를 반영할 때는 `used` 와 `dailyCumMan`(또는 개인용돈 `budget/used/dailyCumMan`)을 함께, `day` 도 맞춰 갱신한다.
+
+## 3. ledger_quick.py 사용법
+
+```bash
+# 조회
+python3 scripts/ledger_quick.py show
+python3 scripts/ledger_quick.py show --doc dohyeob --path personalAllowance.used
+
+# 한두 필드 바꾸기 (값은 JSON 해석 → 숫자는 숫자, 문자열은 따옴표로 감싼 JSON 문자열)
+python3 scripts/ledger_quick.py set --path jointVariable.used --value 412300
+python3 scripts/ledger_quick.py patch --doc shared --json '{"jointVariable.used": 412300, "jointVariable.dailyCumMan": [2.21, 8.93], "jointVariable.day": 2}'
+
+# 지출 내역 추가·삭제 (transactions)
+python3 scripts/ledger_quick.py add-tx --date 2027-01-16 --where "예시 상호" --category "식비·배달" --amount 5600
+python3 scripts/ledger_quick.py del-tx --match 예시 --dry-run
+
+# 개인용돈 (도협 전용 문서)
+python3 scripts/ledger_quick.py --doc dohyeob set --path personalAllowance.used --value 150000
+
+# PIN · 초기화
+python3 scripts/ledger_quick.py set-dohyeob-pin --pin 1234
+python3 scripts/ledger_quick.py reset-wife-pin
+
+# 문서 전체 교체 (초기 시드 · 복구용. 평소에는 쓰지 않는다)
+python3 scripts/ledger_quick.py upload --doc shared --file seed.json
+```
+
+- `--dry-run` 을 붙이면 조회·계획만 출력하고 쓰지 않는다.
+- 쓰기는 `updateMask` + `currentDocument.updateTime` 선조건으로만 하며, 커밋 뒤 재조회로 각 경로를 검증해 `검증 ✓` 를 출력한다. `✗` 가 나오면 재조회 값을 확인한다.
+- `del-tx` 는 **정확히 1건**과 일치할 때만 삭제한다(0건·2건 이상은 후보 목록을 출력하고 종료 코드 2).
+- `set` 의 값 예: 숫자 `412300` · 문자열 `'"2027-01-16"'` · 불리언 `true` · 배열 `[1,2,3]` · 객체 `{"name":"월세","amount":1000000}`.
+
+## 4. 반영 후 체크리스트
+
+1. `ledger_quick.py show` 로 `updatedAt` 이 갱신됐는지, 합계 불변식(카테고리 합 = used, groups/products 합 = total)이 맞는지 확인.
+2. 개인용돈 관련 값이 `ledger_shared/main` 에 섞여 들어가지 않았는지 확인.
+3. 계좌번호·실명·전화번호·주소가 새로 들어가지 않았는지 확인.
+4. 사용자에게는 `?v=<커밋 sha>` 를 붙인 링크로 전달(Pages HTML 캐시 약 10분).
