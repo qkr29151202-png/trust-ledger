@@ -359,6 +359,10 @@ with sync_playwright() as p:
     check('S5 Face ID/최신화 구현 흔적: webauthn_v1 · app-version 비교 · 자동 replace',
           "'trust_ledger_webauthn_v1'" in src and 'app-version' in src and 'location.replace(buildVersionedUrl' in src
           and 'authenticatorAttachment' in src and 'isUserVerifyingPlatformAuthenticatorAvailable' in src)
+    check('S6 화이트 모노톤 에디토리얼 + Spline: 흰 배경 · Pretendard · tabular-nums · 뮤트 팔레트 · splinePath',
+          '--ground: #FFFFFF' in src and 'Pretendard' in src and 'font-variant-numeric: tabular-nums' in src
+          and all(c in src for c in ['#1E3A5F', '#B84A39', '#2E6F40', '#C28B2B', '#7A3E65', '#4A6572'])
+          and 'function splinePath' in src and 'linear-gradient' not in src and 'data-theme' not in src)
 
     fake = FakeFirestore()
     ctx = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2,
@@ -401,10 +405,13 @@ with sync_playwright() as p:
     check('A5b 미지원 기기(플랫폼 인증기 false) → PIN 해제 후에도 Face ID 토글 숨김 · 기존 PIN 인증 그대로',
           page.locator('#faceid-toggle-btn').is_hidden() and page.locator('#faceid-unlock-btn').is_hidden())
     s = page.inner_text('#panel-summary')
-    check('A6 요약 값: 5,000만 · 50.0% · 공동 40만/80만 · 개인 15만/20만/75.0% + 차트 3종',
+    jd = page.locator('#chart-joint-speed svg path.actual-line').first.get_attribute('d')
+    pd = page.locator('#chart-personal-speed svg path.actual-line').first.get_attribute('d')
+    check('A6 요약 값: 5,000만 · 50.0% · 공동 40만/80만 · 개인 15만/20만/75.0% + 차트 3종(선그래프 Spline C 곡선)',
           all(x in s for x in ['5,000만', '50.0%', '40만', '80만', '15만', '20만', '75.0%'])
           and page.locator('#chart-joint-speed svg path.actual-line').count() == 1
           and page.locator('#chart-personal-speed svg path.actual-line').count() == 1
+          and ' C' in jd and ' C' in pd and 'L' not in jd and 'L' not in pd
           and page.locator('#chart-trend svg rect.bar-total').count() == 4, s[:200])
     check('A7 요약 넘침 0', overflow(page) == 0)
     page.click('#tab-cards')
@@ -418,8 +425,10 @@ with sync_playwright() as p:
           page.locator('#chart-housing svg path.hist-line').count() == 1 and page.locator('#donut-assets .slice').count() == 8
           and page.locator('#card-accounts .acct-card').count() == 7
           and '+126,900원' in page.inner_text('#card-accounts') and 'D-181' in page.inner_text('#card-accounts'))
-    check('C1b 추세선 과거~미래: 실측 선+점 13 · 오늘 세로 점선 · 예상 점선 · 목표선 · 산출 기준 문구',
+    check('C1b 추세선 과거~미래: 실측 Spline 선+점 13 · 오늘 세로 점선 · 예상 Spline 점선 · 목표선 · 산출 기준 문구',
           page.locator('#chart-housing svg path.hist-line').count() == 1
+          and ' C' in page.locator('#chart-housing svg path.hist-line').first.get_attribute('d')
+          and ' C' in page.locator('#chart-housing svg path.exp-line').first.get_attribute('d')
           and page.locator('#chart-housing svg circle.hist-dot').count() == 13
           and page.locator('#chart-housing svg line.today-sep').count() == 1
           and page.locator('#chart-housing svg path.exp-line').count() == 1
@@ -427,15 +436,16 @@ with sync_playwright() as p:
           and page.locator('#chart-housing svg text').filter(has_text='오늘 5,000만').count() == 1
           and '뱅크샐러드 가계부 월별 순저축' in page.inner_text('#housing-basis'),
           page.inner_text('#card-housing')[:300])
-    check('C2 주식 수익률 차트: 카드·두 시리즈 선·0% 기준선·기간 칩 3개',
+    check('C2 주식 수익률 차트: 카드·두 시리즈 Spline 선·0% 기준선·기간 칩 3개',
           page.locator('#card-stock-chart').count() == 1
           and page.locator('#chart-stock svg path.stock-line').count() == 2
+          and all(' C' in page.locator('#chart-stock svg path.stock-line').nth(i).get_attribute('d') and 'L' not in page.locator('#chart-stock svg path.stock-line').nth(i).get_attribute('d') for i in range(2))
           and page.locator('#chart-stock svg line.stock-zero').count() == 1
           and page.locator('#stock-filters .range-chip').count() == 3
           and page.locator('#stock-filters .range-chip[aria-pressed="true"]').inner_text() == '전체',
           page.inner_text('#card-stock-chart')[:200] if page.locator('#card-stock-chart').count() else 'no card')
     def _line_pts():
-        return page.evaluate("() => document.querySelector('#chart-stock path.stock-line').getAttribute('d').split('L').length")
+        return page.evaluate("() => document.querySelector('#chart-stock path.stock-line').getAttribute('d').split('C').length - 1")
     full_pts = _line_pts()
     page.click('#stock-filters .range-chip[data-range="3m"]')
     page.wait_for_timeout(120)
@@ -491,13 +501,21 @@ with sync_playwright() as p:
     page.wait_for_timeout(200)
     check('D1 내 용돈: 75.0% · 도넛 2조각 · 점심 12,000원', '75.0%' in page.inner_text('#panel-allowance')
           and page.locator('#donut-personal .slice').count() == 2 and '12,000원' in page.inner_text('#panel-allowance'))
-    page.click('#theme-btn')
+    check('E1 화이트 모노톤 고정(다크 토글 없음) · 본문 흰 배경 · 카드 실적 막대 4px · 도넛 얇은 링',
+          page.locator('#theme-btn').count() == 0
+          and page.evaluate("() => getComputedStyle(document.body).backgroundColor") == 'rgb(255, 255, 255)'
+          and page.evaluate("() => getComputedStyle(document.documentElement).backgroundColor") == 'rgb(255, 255, 255)')
+    page.click('#tab-cards')
     page.wait_for_timeout(150)
-    check('E1 라이트 전환', page.evaluate("() => document.documentElement.getAttribute('data-theme')") == 'light')
+    check('E1b 카드 실적 프로그레스 바 4px · 도넛 범례 우측 정렬 금액 · 뮤트 팔레트(#1E3A5F 시작)',
+          page.evaluate("() => getComputedStyle(document.querySelector('.card-prog .bar')).height") == '4px'
+          and page.evaluate("() => getComputedStyle(document.querySelector('#donut-joint .slice')).fill") == 'rgb(30, 58, 95)'
+          and page.evaluate("() => getComputedStyle(document.querySelector('.donut-leg-amt')).textAlign") == 'right')
     page.reload(wait_until='domcontentloaded')
     page.wait_for_selector('#lock-screen', state='visible')
-    check('E2 새로고침 → 잠금 화면 먼저 · 라이트 유지',
-          page.locator('#app-screen').is_hidden() and page.evaluate("() => document.documentElement.getAttribute('data-theme')") == 'light')
+    check('E2 새로고침 → 잠금 화면 먼저 · 흰 배경 유지',
+          page.locator('#app-screen').is_hidden()
+          and page.evaluate("() => getComputedStyle(document.body).backgroundColor") == 'rgb(255, 255, 255)')
     page.fill('#pin-input', '1357')
     page.click('#pin-submit')
     page.wait_for_selector('#app-screen:not([hidden])', timeout=10000)
@@ -506,7 +524,7 @@ with sync_playwright() as p:
     page.wait_for_timeout(150)
     check('E3 🔒 잠금 → 잠금 화면 · 패널 비움', page.locator('#lock-screen').is_visible()
           and page.evaluate("() => document.getElementById('panel-summary').innerHTML === ''"))
-    page.screenshot(path=os.path.join(SHOTS, 'test_lock_light.png'))
+    page.screenshot(path=os.path.join(SHOTS, 'test_lock_white.png'))
     ctx.close()
 
     # 아내 모드
@@ -764,7 +782,7 @@ with sync_playwright() as p:
     pageW.wait_for_selector('#app-screen:not([hidden])', timeout=10000)
     pageW.wait_for_timeout(250)
     check('W6 ?role=wife 재접속 자동 Face ID → PIN 없이 아내 모드 · private 0',
-          pageW.evaluate('() => __wa.getCalls') == 1 and pageW.locator('#role-badge').inner_text() == '👩 아내'
+          pageW.evaluate('() => __wa.getCalls') == 1 and pageW.locator('#role-badge').inner_text() == '아내'
           and pageW.locator('#tab-allowance').is_hidden() and len(fake2.paths('private')) == 0)
     pageW.goto(BASE, wait_until='domcontentloaded')
     pageW.wait_for_selector('#lock-screen', state='visible')
