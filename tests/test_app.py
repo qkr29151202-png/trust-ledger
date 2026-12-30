@@ -140,6 +140,7 @@ SHARED = {
     'cards': [
         {'key': 'a', 'name': '예시 카드 A', 'shortName': 'A', 'used': 120000, 'target': 200000, 'note': '테스트 카드', 'color': '#2563EB'},
         {'key': 'b', 'name': '예시 카드 B', 'shortName': 'B', 'used': 45000, 'target': None, 'note': '무실적 카드', 'color': '#0D9488'},
+        {'key': 'c', 'name': '예시 카드 C', 'shortName': 'C', 'used': 150000, 'target': 100000, 'note': '달성 카드 내역', 'color': '#B84A39'},
     ],
     'recentTrend': {
         'months': ['10월', '11월', '12월', '1월'],
@@ -416,15 +417,50 @@ with sync_playwright() as p:
     check('A7 요약 넘침 0', overflow(page) == 0)
     page.click('#tab-cards')
     page.wait_for_timeout(200)
-    check('B1 카드 2종 · 공동 도넛 3조각 · 고정 도넛 4조각 · 지출 2건',
-          page.locator('.card-prog').count() == 2 and page.locator('#donut-joint .slice').count() == 3
+    check('B1 카드 3종 · 공동 파이 3조각 · 고정 파이 4조각 · 지출 2건',
+          page.locator('.card-prog').count() == 3 and page.locator('#donut-joint .slice').count() == 3
           and page.locator('#donut-fixed .slice').count() == 4 and page.locator('#card-tx .tx-item').count() == 2)
+    csum = page.text_content('#card-card-progress') or ''
+    check('B2 카드 실적 1줄 요약: 미달 8만 원 남음 · 무실적 · 목표 달성 · 부제 짧게(1/1~19 기준)',
+          all(x in csum for x in ['60.0%', '8만 원 남음', '무실적', '실적 조건 없음', '150.0%', '10만 원 목표 달성'])
+          and page.locator('#card-card-progress .card-sub').inner_text().strip() == '1/1~19 기준'
+          and page.locator('#card-card-progress details.cp-more').count() == 3
+          and not page.locator('#card-card-progress .cp-note').first.is_visible(), csum[:200])
+    page.click('#card-card-progress details.cp-more >> nth=0 >> summary')
+    page.wait_for_timeout(150)
+    check('B3 내역 토글: 누르면 원래 note 펼침 · 다시 누르면 접힘',
+          page.locator('#card-card-progress .cp-note').first.is_visible()
+          and '테스트 카드' in page.locator('#card-card-progress .cp-note').first.inner_text())
+    page.click('#card-card-progress details.cp-more >> nth=0 >> summary')
+    page.wait_for_timeout(150)
+    check('B4 파이 그래프: 가운데 구멍 없음(중심 시작 path) · 그래프 안 글씨 없음 · 총액 위로',
+          page.locator('#donut-joint svg text').count() == 0 and page.locator('#donut-fixed svg text').count() == 0
+          and page.locator('#donut-joint .slice').first.get_attribute('d').startswith('M100.00 100.00 L')
+          and '40만' in page.inner_text('#card-joint-donut .pie-top') and '150만' in page.inner_text('#card-fixed-donut .pie-top'))
+    check('B5 하단 고정 탭바: position fixed · bottom=viewport 하단 · 헤더 밖',
+          page.evaluate("() => getComputedStyle(document.getElementById('tabbar')).position") == 'fixed'
+          and page.evaluate("() => Math.abs(document.getElementById('tabbar').getBoundingClientRect().bottom - innerHeight) < 1.5")
+          and page.locator('header .tabbar').count() == 0)
+    page.click('#tab-summary')
+    page.wait_for_timeout(150)
+    lbl_hit = page.evaluate("""() => { const svg = document.querySelector('#chart-joint-speed svg');
+      const a = svg.querySelector('.budget-label').getBoundingClientRect(), b = svg.querySelector('.actual-dot').getBoundingClientRect();
+      return !(a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom); }""")
+    check('B6 속도 차트 한도 라벨이 현재 점과 겹치지 않음', lbl_hit is False)
+    page.click('#tab-cards')
+    page.wait_for_timeout(150)
     page.click('#tab-assets')
     page.wait_for_timeout(200)
-    check('C1 자산: 추세선 · 이중 도넛 6+2조각 · 계좌 7개 · 테스트 예금 D-day/이자',
+    check('C1 자산: 추세선 · 이중 파이 6+2조각 · 계좌 7개 · 테스트 예금 D-day/이자',
           page.locator('#chart-housing svg path.hist-line').count() == 1 and page.locator('#donut-assets .slice').count() == 8
           and page.locator('#card-accounts .acct-card').count() == 7
           and '+126,900원' in page.inner_text('#card-accounts') and 'D-181' in page.inner_text('#card-accounts'))
+    check('C1d 자산 이중 파이: 안쪽 꽉 찬 원(중심 시작)·그래프 안 글씨 없음·총액 위로·범례 부제 없음',
+          page.locator('#donut-assets svg text').count() == 0
+          and page.locator('#donut-assets .slice[data-donut="assets-inner"]').first.get_attribute('d').startswith('M120.00 120.00 L')
+          and page.locator('#donut-assets .slice[data-donut="assets"]').count() == 6
+          and '총 6,000만' in page.inner_text('#card-assets-donut .pie-top')
+          and page.locator('#donut-assets .donut-leg-sub').count() == 0)
     check('C1b 추세선 과거~미래: 실측 Spline 선+점 13 · 오늘 세로 점선 · 예상 Spline 점선 · 목표선 · 산출 기준 문구',
           page.locator('#chart-housing svg path.hist-line').count() == 1
           and ' C' in page.locator('#chart-housing svg path.hist-line').first.get_attribute('d')
