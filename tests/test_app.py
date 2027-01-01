@@ -193,6 +193,23 @@ SHARED = {
          'name': '테스트 생활비 통장', 'amount': 1234567, 'note': '생활비 · 고정지출 · 카드대금', 'color': '#F43F5E'},
     ],
     'guide': ['테스트 공동 가이드 1', '테스트 공동 가이드 2'],
+    'monthlyClosings': [
+        {'month': '2026-12', 'label': '2026년 12월 마감', 'status': 'closed',
+         'incomeBase': 5000000, 'incomeExtra': 200000, 'incomeExtraShort': '지원·상금', 'incomeExtraNote': '지원금 20만',
+         'incomeTotal': 5200000, 'fixed': 1500000, 'fixedNote': '테스트 고정 예산', 'variable': 800000, 'special': 400000,
+         'expenseTotal': 2700000, 'expenseCore': 2300000, 'savedBase': 2300000, 'savedTotal': 2500000, 'savedCore': 2700000,
+         'savingsTarget': 1000000, 'savingsRatePct': 48.1, 'note': '합성 마감 12월 메모'},
+        {'month': '2026-11', 'label': '2026년 11월 마감', 'status': 'closed',
+         'incomeBase': 5000000, 'incomeBaseLabel': '급여', 'incomeExtra': 0, 'incomeExtraShort': '급여 외', 'incomeExtraNote': '',
+         'incomeTotal': 5000000, 'fixed': 1600000, 'fixedNote': '테스트 고정 예산', 'variable': 900000, 'special': 300000,
+         'expenseTotal': 2800000, 'expenseCore': 2500000, 'savedBase': 2200000, 'savedTotal': 2200000, 'savedCore': 2500000,
+         'savingsTarget': 1000000, 'savingsRatePct': 44.0, 'note': '합성 마감 11월 메모'},
+        {'month': '2026-10', 'label': '2026년 10월 마감', 'status': 'closed',
+         'incomeBase': 4000000, 'incomeBaseLabel': '급여', 'incomeExtra': 100000, 'incomeExtraShort': '급여 외', 'incomeExtraNote': '금융 10만',
+         'incomeTotal': 4100000, 'fixed': 1300000, 'fixedNote': '테스트 고정 예산', 'variable': 1500000, 'special': 1800000,
+         'expenseTotal': 4600000, 'expenseCore': 2800000, 'savedBase': -600000, 'savedTotal': -500000, 'savedCore': 1200000,
+         'savingsTarget': 1000000, 'savingsRatePct': -12.2, 'note': '합성 마감 10월 메모'},
+    ],
     'transactions': [
         {'id': 't-0119-01', 'date': '2027-01-19', 'where': '예시 상호', 'category': '식비·배달', 'amount': 12500},
         {'id': 't-0118-01', 'date': '2027-01-18', 'where': '예시 카페', 'category': '식비·배달', 'amount': 4800},
@@ -364,6 +381,10 @@ with sync_playwright() as p:
           '--ground: #FFFFFF' in src and 'Pretendard' in src and 'font-variant-numeric: tabular-nums' in src
           and all(c in src for c in ['#1E3A5F', '#B84A39', '#2E6F40', '#C28B2B', '#7A3E65', '#4A6572'])
           and 'function splinePath' in src and 'linear-gradient' not in src and 'data-theme' not in src)
+    check('S7 월별 마감: 금액 하드코딩 0 · monthlyClosings(Firestore) 렌더 코드 존재',
+          all(x not in src for x in ['9123335', '9,123,335', '5906826', '5,906,826', '3216509', '3,216,509',
+                                     '8610000', '8,610,000', '3492815', '3,492,815', '1272222', '1141789'])
+          and 'monthlyClosings' in src and 'closingCardHtml' in src and 'renderClosingChart' in src)
 
     fake = FakeFirestore()
     ctx = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2,
@@ -415,6 +436,43 @@ with sync_playwright() as p:
           and ' C' in jd and ' C' in pd and 'L' not in jd and 'L' not in pd
           and page.locator('#chart-trend svg rect.bar-total').count() == 4, s[:200])
     check('A7 요약 넘침 0', overflow(page) == 0)
+    cs = page.inner_text('#card-closing')
+    csvg = page.locator('#closing-trend-chart svg')
+    check('A8 월별 마감 카드: 최신 12월 즉시 표시 · 총수입/총지출/저축 · 목표·저축률 · 배지',
+          '2026년 12월 마감' in cs and '5,200,000' in cs and '2,700,000' in cs and '2,500,000' in cs
+          and '기본 500만 + 지원·상금 20만' in cs and '목표 100만 대비 +150만' in cs and '저축률 48.1%' in cs
+          and page.locator('#card-closing .closing-badge').inner_text() == '2026년 12월 마감'
+          and page.locator('#card-closing .closing-bar > i').count() == 4
+          and all(x in cs for x in ['고정', '150만', '변동', '80만', '특별', '40만', '저축', '250만'])
+          and '고정·변동만 보면 230만 지출 / 기본수입 대비 270만 남음' in cs, cs[:200])
+    check('A9 월 선택 칩 12→11→10 · 가로 스크롤 · 선택 달 강조 · 추이 차트 3개월×3막대',
+          page.locator('#closing-months .closing-month-chip').count() == 3
+          and [c.inner_text() for c in page.locator('#closing-months .closing-month-chip').all()] == ['26.12', '26.11', '26.10']
+          and page.locator('#closing-months .closing-month-chip[aria-pressed="true"]').inner_text() == '26.12'
+          and 'overflow-x: auto' in src
+          and csvg.count() == 1 and csvg.locator('rect.cc-hit').count() == 3
+          and csvg.locator('rect.cc-sel-band').count() == 1
+          and csvg.locator('rect[fill="#1E3A5F"]').count() == 3
+          and csvg.locator('rect[fill="#B84A39"]').count() == 3
+          and csvg.locator('rect[fill="#2E6F40"]').count() == 3)
+    page.click('#closing-months [data-closing-month="2026-11"]')
+    page.wait_for_timeout(200)
+    cs11 = page.inner_text('#card-closing')
+    check('A10 26.11 선택: 11월 수치·배지·차트 강조 이동',
+          '2026년 11월 마감' in cs11 and '5,000,000' in cs11 and '2,800,000' in cs11 and '2,200,000' in cs11
+          and '목표 100만 대비 +120만' in cs11 and '저축률 44.0%' in cs11
+          and page.locator('#closing-months .closing-month-chip[aria-pressed="true"]').inner_text() == '26.11'
+          and page.locator('#closing-trend-chart text.cc-sel-lbl').text_content() == '11')
+    page.click('#closing-months [data-closing-month="2026-10"]')
+    page.wait_for_timeout(200)
+    cs10 = page.inner_text('#card-closing')
+    check('A11 26.10 선택: 적자 달(저축 -500,000 · 저축률 -12.2% · neg 색상)',
+          '2026년 10월 마감' in cs10 and '-500,000' in cs10 and '저축률 -12.2%' in cs10
+          and page.locator('#card-closing .closing-cell.save.neg').count() == 1
+          and '-12.2%' in page.inner_text('#card-closing .closing-rate.neg'))
+    page.click('#closing-months [data-closing-month="2026-12"]')
+    page.wait_for_timeout(150)
+    check('A11b 요약 넘침 0 (마감 카드 포함)', overflow(page) == 0)
     page.click('#tab-cards')
     page.wait_for_timeout(200)
     check('B1 카드 3종 · 공동 파이 3조각 · 고정 파이 4조각 · 지출 2건',
@@ -597,6 +655,10 @@ with sync_playwright() as p:
           and '개인용돈' not in page2.inner_text('#panel-summary') and '15만' not in page2.inner_text('body')
           and len(fake2.paths('private')) == 0)
     check('G5 아내 탭 넘침 0', overflow(page2) == 0)
+    wcs = page2.inner_text('#card-closing') if page2.locator('#card-closing').count() else ''
+    check('G5b 아내 모드에도 월별 마감 카드 보임 · 민감 문구 0',
+          page2.locator('#card-closing').count() == 1 and '5,200,000' in wcs and '2026년 12월 마감' in wcs
+          and all(x not in wcs for x in ['Apple', '디지털', '개인용돈']), wcs[:160])
     page2.click('#tab-assets')
     page2.wait_for_timeout(200)
     check('G6 아내 모드에도 주식 차트 보임 · 서브타이틀 뱅크샐러드 · 피클 문구 없음',

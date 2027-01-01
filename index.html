@@ -9,14 +9,14 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="신뢰의 가계부">
 <meta name="theme-color" content="#FFFFFF">
-<meta name="app-version" content="20261230-2150">
+<meta name="app-version" content="20270101-0856">
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=blackpink4">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png?v=blackpink4">
 <link rel="manifest" href="manifest.json">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" crossorigin="anonymous">
 <!-- AI Assistant Guide (v1): Firestore 스키마·ledger_quick.py 사용법은 https://qkr29151202-png.github.io/trust-ledger/AI_GUIDE.md 를 먼저 읽으세요. -->
 <meta name="ai-guide" content="https://qkr29151202-png.github.io/trust-ledger/AI_GUIDE.md">
-<meta name="ai-guide-version" content="v3">
+<meta name="ai-guide-version" content="v4">
 <title>신뢰의 가계부</title>
 <style>
   /* ============================================================
@@ -391,6 +391,62 @@
   .lunch-items .lw { flex: 1; min-width: 0; }
   .lunch-items b { font-family: var(--font-num); font-weight: 600; font-variant-numeric: tabular-nums; }
 
+  /* ---------- monthly closing (월별 마감) ---------- */
+  .closing-badge { flex: 0 0 auto; display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 2px; border: 1px solid var(--text); background: var(--card); color: var(--text); font-family: var(--font-num); font-size: 10.5px; font-weight: 700; letter-spacing: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .closing-months { display: flex; gap: 6px; overflow-x: auto; margin: 14px -20px 0; padding: 0 20px 4px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .closing-months::-webkit-scrollbar { display: none; }
+  .closing-month-chip { flex: 0 0 auto; height: 28px; padding: 0 10px; border-radius: 2px; border: 1px solid var(--line-strong); background: var(--card); color: var(--quiet); font-family: var(--font-num); font-size: 11px; font-weight: 600; letter-spacing: .01em; cursor: pointer; font-variant-numeric: tabular-nums; }
+  .closing-month-chip[aria-pressed="true"] { background: var(--text); color: #FFFFFF; border-color: var(--text); }
+  .closing-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; margin-top: 16px; padding: 14px 0 0; border-top: 1px solid var(--line); }
+  .closing-cell { min-width: 0; padding: 0 10px; }
+  .closing-cell:first-child { padding-left: 0; }
+  .closing-cell:last-child { padding-right: 0; }
+  .closing-cell + .closing-cell { border-left: 1px solid var(--line); }
+  .closing-label { font-size: 11px; font-weight: 500; color: var(--quiet); line-height: 1.3; white-space: nowrap; }
+  .closing-big { font-family: var(--font-num); font-size: 17px; font-weight: 800; letter-spacing: -0.04em; line-height: 1.2; margin-top: 5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .closing-big small { font-family: var(--font-sans); font-size: 10px; font-weight: 500; color: var(--quiet); letter-spacing: 0; margin-left: 1px; }
+  .closing-cell.save .closing-big { color: var(--forest); }
+  .closing-cell.save.neg .closing-big { color: var(--terracotta); }
+  .closing-sub { margin-top: 6px; font-size: 10px; font-weight: 500; color: var(--quiet); line-height: 1.45; word-break: keep-all; }
+  .closing-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+  .closing-rate { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 2px; font-family: var(--font-num); font-size: 10px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .closing-rate.neg { color: var(--terracotta); border-color: #E3C6C1; }
+  .closing-rate.pos { color: var(--forest); border-color: #C9D9CC; }
+  .closing-bar { display: flex; height: 10px; margin-top: 18px; background: var(--line); overflow: hidden; }
+  .closing-bar > i { display: block; height: 100%; min-width: 0; border-right: 2px solid var(--card); }
+  .closing-bar > i:last-child { border-right: 0; }
+  .closing-legend { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; margin-top: 12px; }
+  .closing-leg { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 10.5px; font-weight: 500; color: var(--quiet); }
+  .closing-leg i { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 7px; }
+  .closing-leg .leg-name { flex: 0 0 auto; color: var(--text); font-weight: 600; }
+  .closing-leg .leg-amt { margin-left: auto; font-family: var(--font-num); font-weight: 600; color: var(--text); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .closing-leg .leg-pct { flex: 0 0 38px; text-align: right; font-family: var(--font-num); font-size: 9.5px; color: var(--faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .closing-detail { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 10.5px; font-weight: 500; color: var(--quiet); line-height: 1.55; word-break: keep-all; }
+  .closing-detail b { font-family: var(--font-num); font-weight: 600; color: var(--text); }
+  .closing-notes { margin: 10px 0 0; padding: 10px 11px; border: 1px solid var(--line); border-radius: 2px; background: var(--surface); }
+  .closing-notes p { margin: 0; font-size: 10px; font-weight: 500; color: var(--quiet); line-height: 1.55; word-break: keep-all; }
+  .closing-notes p + p { margin-top: 3px; }
+  .closing-notes p:last-child { color: var(--faint); }
+  .closing-notes b { font-weight: 600; color: var(--text); }
+  .closing-trend { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .closing-trend-title { font-size: 11px; font-weight: 600; color: var(--text); letter-spacing: 0; }
+  .closing-trend-sub { margin: 3px 0 0; font-size: 10px; color: var(--quiet); font-weight: 500; }
+  .closing-trend .chart-wrap { margin-top: 6px; }
+  .closing-chart-svg { width: 100%; height: auto; display: block; touch-action: pan-y; }
+  .closing-chart-svg text { font-family: var(--font-num); fill: var(--faint); font-weight: 500; font-variant-numeric: tabular-nums; }
+  .closing-chart-svg .cc-sel-band { fill: var(--surface); }
+  .closing-chart-svg .cc-sel-lbl { fill: var(--text); font-weight: 700; }
+  .closing-chart-svg .cc-zero { stroke: var(--line-strong); stroke-width: 1; }
+  .closing-chart-svg .cc-grid { stroke: #EBEBEE; stroke-width: 1; stroke-dasharray: 2 4; }
+  .closing-chart-svg .cc-hit { fill: transparent; cursor: pointer; }
+  .closing-chart-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: 10px; color: var(--quiet); font-weight: 500; }
+  .closing-chart-legend span { display: inline-flex; align-items: center; }
+  .closing-chart-legend i { display: inline-block; width: 8px; height: 8px; margin-right: 5px; }
+  @media (max-width: 380px) {
+    .closing-big { font-size: 15px; }
+    .closing-cell { padding: 0 8px; }
+  }
+
   .toast {
     position: fixed; left: 50%; bottom: calc(80px + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(6px);
     z-index: 60; background: #111113; color: #FFFFFF; border: 1px solid #111113;
@@ -524,6 +580,7 @@
   var donutSel = {};
   var donutState = {};
   var stockRange = 'all';
+  var closingMonth = null;
   var platformAuthAvailable = false;
   var faceIdBusy = false;
   var faceIdAutoTried = false;
@@ -1995,6 +2052,209 @@
   }
 
   /* ============================================================
+     📊 월별 마감 (monthlyClosings) — 모든 금액은 Firestore에서만 계산
+     ============================================================ */
+  function closingList() {
+    var arr = (shared && Array.isArray(shared.monthlyClosings)) ? shared.monthlyClosings : [];
+    return arr.filter(function (c) { return c && typeof c === 'object' && /^\d{4}-\d{2}$/.test(String(c.month || '')); })
+      .slice().sort(function (a, b) { return a.month < b.month ? 1 : (a.month > b.month ? -1 : 0); });
+  }
+  function closingNum(v, d) { var n = Number(v); return isFinite(n) ? n : (d || 0); }
+  function closingResolved(c) {
+    var incomeBase = closingNum(c.incomeBase), incomeExtra = closingNum(c.incomeExtra);
+    var incomeTotal = (c.incomeTotal != null) ? closingNum(c.incomeTotal) : incomeBase + incomeExtra;
+    var fixed = closingNum(c.fixed), variable = closingNum(c.variable), special = closingNum(c.special);
+    var expenseTotal = (c.expenseTotal != null) ? closingNum(c.expenseTotal) : fixed + variable + special;
+    var expenseCore = (c.expenseCore != null) ? closingNum(c.expenseCore) : fixed + variable;
+    var savedTotal = (c.savedTotal != null) ? closingNum(c.savedTotal) : incomeTotal - expenseTotal;
+    var savedBase = (c.savedBase != null) ? closingNum(c.savedBase) : incomeBase - expenseTotal;
+    var savedCore = (c.savedCore != null) ? closingNum(c.savedCore) : incomeBase - expenseCore;
+    var target = (c.savingsTarget != null) ? closingNum(c.savingsTarget) : closingNum((shared.meta || {}).savingsTarget);
+    var rate = (c.savingsRatePct != null) ? closingNum(c.savingsRatePct) : (incomeTotal ? savedTotal / incomeTotal * 100 : 0);
+    return { incomeBase: incomeBase, incomeExtra: incomeExtra, incomeTotal: incomeTotal, fixed: fixed, variable: variable, special: special, expenseTotal: expenseTotal, expenseCore: expenseCore, savedBase: savedBase, savedTotal: savedTotal, savedCore: savedCore, target: target, rate: rate };
+  }
+  function closingLabelOf(c) {
+    if (c.label) return String(c.label);
+    return String(c.month).slice(0, 4) + '년 ' + Number(String(c.month).slice(5, 7)) + '월 마감';
+  }
+  function signedManFromWon(v) {
+    var n = Number(v) || 0;
+    if (Math.abs(n) < 5000) return '0만';
+    return (n > 0 ? '+' : '-') + fmtMan(Math.abs(n) / 10000);
+  }
+
+  function closingCardHtml() {
+    var list = closingList();
+    if (!list.length) return '';
+    var sel = list[0];
+    if (closingMonth) {
+      for (var i = 0; i < list.length; i++) { if (list[i].month === closingMonth) { sel = list[i]; break; } }
+    }
+    closingMonth = sel.month;
+    var v = closingResolved(sel);
+    var baseLabel = sel.incomeBaseLabel || '기본';
+    var extraLabel = sel.incomeExtraShort || '추가';
+    var targetDiff = v.savedTotal - v.target;
+    var savedSeg = Math.max(0, v.savedTotal);
+    var segs = [
+      { name: '고정', amt: v.fixed, color: 'var(--navy)' },
+      { name: '변동', amt: v.variable, color: 'var(--ochre)' },
+      { name: '특별', amt: v.special, color: 'var(--terracotta)' },
+      { name: '저축', amt: savedSeg, color: 'var(--forest)' }
+    ];
+    function pctOf(a) { return v.incomeTotal ? (a / v.incomeTotal * 100) : 0; }
+
+    var h = '';
+    h += '<section class="card closing-card" id="card-closing" data-check="closing">';
+    h += '<div class="card-head"><div><h2 class="card-title">월별 마감 · 수입/지출/저축</h2>' +
+      '<p class="card-sub">마감 기록 ' + list.length + '개월' + (list.length > 1 ? ' · 월을 눌러 전환' : '') + '</p></div>' +
+      '<span class="closing-badge">' + esc(closingLabelOf(sel)) + '</span></div>';
+    if (list.length > 1) {
+      h += '<div class="closing-months" id="closing-months" role="tablist" aria-label="마감 월 선택">' +
+        list.map(function (c) {
+          var on = c.month === sel.month;
+          return '<button type="button" class="closing-month-chip" role="tab" data-closing-month="' + esc(c.month) + '" aria-selected="' + (on ? 'true' : 'false') + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + esc(String(c.month).slice(2).replace('-', '.')) + '</button>';
+        }).join('') + '</div>';
+    }
+    h += '<div class="closing-grid">' +
+      '<div class="closing-cell" data-check="closing-income">' +
+        '<div class="closing-label">총수입</div>' +
+        '<div class="closing-big">' + esc(nf(v.incomeTotal)) + '<small>원</small></div>' +
+        '<div class="closing-sub">' + esc(baseLabel) + ' ' + esc(manFromWon(v.incomeBase)) + ' + ' + esc(extraLabel) + ' ' + esc(manFromWon(v.incomeExtra)) + '</div>' +
+      '</div>' +
+      '<div class="closing-cell" data-check="closing-expense">' +
+        '<div class="closing-label">총지출</div>' +
+        '<div class="closing-big">' + esc(nf(v.expenseTotal)) + '<small>원</small></div>' +
+        '<div class="closing-sub">고정·변동 ' + esc(manFromWon(v.expenseCore)) + ' + 특별 ' + esc(manFromWon(v.special)) + '</div>' +
+      '</div>' +
+      '<div class="closing-cell save' + (v.savedTotal < 0 ? ' neg' : '') + '" data-check="closing-saved">' +
+        '<div class="closing-label">저축 (남은 돈)</div>' +
+        '<div class="closing-big">' + esc(nf(v.savedTotal)) + '<small>원</small></div>' +
+        '<div class="closing-sub">목표 ' + esc(manFromWon(v.target)) + ' 대비 ' + esc(signedManFromWon(targetDiff)) + '</div>' +
+        '<div class="closing-chips"><span class="closing-rate' + (v.rate < 0 ? ' neg' : (targetDiff >= 0 ? ' pos' : '')) + '">저축률 ' + esc(v.rate.toFixed(1)) + '%</span></div>' +
+      '</div>' +
+      '</div>';
+    h += '<div class="closing-bar" role="img" aria-label="수입 대비 고정·변동·특별·저축 비율">' +
+      segs.filter(function (s) { return s.amt > 0; }).map(function (s) {
+        return '<i style="flex:' + s.amt + ' 1 0;background:' + s.color + '"></i>';
+      }).join('') + '</div>';
+    h += '<div class="closing-legend">' + segs.map(function (s) {
+      var amt = (s.name === '저축') ? v.savedTotal : s.amt;
+      return '<div class="closing-leg"><i style="background:' + s.color + '"></i><span class="leg-name">' + esc(s.name) + '</span>' +
+        '<span class="leg-amt">' + esc(manFromWon(amt)) + '</span><span class="leg-pct">' + esc(pctOf(amt).toFixed(1)) + '%</span></div>';
+    }).join('') + '</div>';
+    h += '<p class="closing-detail">고정·변동만 보면 <b>' + esc(manFromWon(v.expenseCore)) + '</b> 지출 / 기본수입 대비 <b>' + esc(manFromWon(v.savedCore)) + '</b> 남음</p>';
+    var notes = [];
+    if (sel.incomeExtraNote) notes.push('<p><b>추가수입</b> ' + esc(sel.incomeExtraNote) + '</p>');
+    if (sel.fixedNote) notes.push('<p><b>고정</b> ' + esc(sel.fixedNote) + '</p>');
+    if (sel.note) notes.push('<p>' + esc(sel.note) + '</p>');
+    if (notes.length) h += '<div class="closing-notes">' + notes.join('') + '</div>';
+    if (list.length > 1) {
+      var firstM = list[list.length - 1].month, lastM = list[0].month;
+      h += '<div class="closing-trend"><div class="closing-trend-title">월별 수입·지출·저축 추이</div>' +
+        '<p class="closing-trend-sub">' + esc(String(firstM).replace('-', '.')) + ' ~ ' + esc(String(lastM).replace('-', '.')) + ' · 선택한 달 강조</p>' +
+        '<div id="closing-trend-chart" class="chart-wrap"></div></div>';
+    }
+    h += '</section>';
+    return h;
+  }
+
+  function selectClosingMonth(m) {
+    if (!m || m === closingMonth || !shared) return;
+    var strip = $('closing-months');
+    var keep = strip ? strip.scrollLeft : 0;
+    closingMonth = m;
+    renderSummary();
+    var ns = $('closing-months');
+    if (ns) ns.scrollLeft = keep;
+  }
+
+  function renderClosingChart() {
+    var el = $('closing-trend-chart');
+    if (!el || !shared) return;
+    var list = closingList().slice().reverse();
+    if (list.length < 2) { el.innerHTML = ''; return; }
+    var data = list.map(function (c) {
+      var v = closingResolved(c);
+      return { month: c.month, income: v.incomeTotal, expense: v.expenseTotal, saved: v.savedTotal };
+    });
+    var W = 340, H = 178, padL = 38, padR = 8, padT = 16, padB = 24;
+    var pw = W - padL - padR, ph = H - padT - padB;
+    var maxV = 1, minV = 0;
+    data.forEach(function (d) {
+      maxV = Math.max(maxV, d.income, d.expense, d.saved);
+      minV = Math.min(minV, d.saved, d.income, d.expense);
+    });
+    var rawStep = Math.max(maxV, 1) / 4;
+    var mag = Math.pow(10, Math.floor(Math.log(rawStep) / Math.LN10));
+    var mm = rawStep / mag;
+    var step = (mm <= 1 ? 1 : (mm <= 2 ? 2 : (mm <= 2.5 ? 2.5 : (mm <= 5 ? 5 : 10)))) * mag;
+    var yTop = Math.ceil(maxV / step) * step;
+    var yBot = minV < 0 ? Math.floor(minV / step) * step : 0;
+    function Y(v) { return padT + (yTop - v) / (yTop - yBot) * ph; }
+    function mLbl(v) { return v === 0 ? '0' : fmtMan(v / 10000); }
+    var s = '';
+    for (var tv = yBot; tv <= yTop + step * 0.001; tv += step) {
+      var yy = Y(tv);
+      var zero = Math.abs(tv) < 1e-9;
+      s += '<line class="' + (zero ? 'cc-zero' : 'cc-grid') + '" x1="' + padL + '" y1="' + yy.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + yy.toFixed(1) + '"></line>';
+      s += '<text x="' + (padL - 5) + '" y="' + (yy + 3).toFixed(1) + '" text-anchor="end" font-size="8.5">' + esc(mLbl(tv)) + '</text>';
+    }
+    var N = data.length;
+    var slot = pw / N;
+    var gw = slot * 0.66, bw = Math.max(2, gw / 3 - 0.8);
+    var y0 = Y(0);
+    data.forEach(function (d, i) {
+      var x0 = padL + slot * i;
+      var sel = d.month === closingMonth;
+      if (sel) s += '<rect class="cc-sel-band" x="' + (x0 + 1).toFixed(1) + '" y="' + (padT - 4) + '" width="' + Math.max(2, slot - 2).toFixed(1) + '" height="' + (ph + 4) + '"></rect>';
+      var gx = x0 + (slot - gw) / 2;
+      function bar(k, v, color) {
+        var yv = Y(v);
+        var top = Math.min(y0, yv), hgt = Math.abs(yv - y0);
+        if (v) hgt = Math.max(hgt, 1);
+        return '<rect x="' + (gx + k * (bw + 0.9)).toFixed(1) + '" y="' + top.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + hgt.toFixed(1) + '" fill="' + color + '" opacity="' + (sel ? 1 : 0.5) + '"></rect>';
+      }
+      s += bar(0, d.income, '#1E3A5F');
+      s += bar(1, d.expense, '#B84A39');
+      s += bar(2, d.saved, '#2E6F40');
+      var sameYear = String(data[0].month).slice(0, 4) === String(d.month).slice(0, 4);
+      var xl = sameYear ? String(Number(String(d.month).slice(5, 7))) : String(d.month).slice(2).replace('-', '.');
+      s += '<text class="' + (sel ? 'cc-sel-lbl' : '') + '" x="' + (x0 + slot / 2).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="8.5">' + esc(xl) + '</text>';
+      s += '<rect class="cc-hit" data-cmonth="' + esc(d.month) + '" x="' + x0.toFixed(1) + '" y="' + padT + '" width="' + slot.toFixed(1) + '" height="' + ph + '"></rect>';
+    });
+    el.innerHTML = '<svg class="closing-chart-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="월별 수입·지출·저축 추이">' + s + '</svg>' +
+      '<div class="chart-tip" role="status"></div>' +
+      '<div class="closing-chart-legend">' +
+      '<span><i style="background:#1E3A5F"></i>수입</span>' +
+      '<span><i style="background:#B84A39"></i>지출</span>' +
+      '<span><i style="background:#2E6F40"></i>저축</span>' +
+      '<span>단위 만 원</span>' +
+      '</div>';
+    var svg = el.querySelector('svg'), tip = el.querySelector('.chart-tip');
+    function showTip(ev) {
+      var r = svg.getBoundingClientRect();
+      var vx = (ev.clientX - r.left) / r.width * W;
+      var i = clamp(Math.floor((vx - padL) / pw * N), 0, N - 1);
+      var d = data[i];
+      tip.innerHTML = '<div class="tip-day">' + esc(closingLabelOf({ month: d.month, label: '' })) + '</div>' +
+        '<div class="tip-row"><i style="background:#1E3A5F"></i>수입 <b>' + esc(won(d.income)) + '</b></div>' +
+        '<div class="tip-row"><i style="background:#B84A39"></i>지출 <b>' + esc(won(d.expense)) + '</b></div>' +
+        '<div class="tip-row"><i style="background:#2E6F40"></i>저축 <b>' + esc(won(d.saved)) + '</b></div>';
+      tip.style.left = clamp((padL + slot * (i + 0.5)) / W * 100, 24, 76) + '%';
+      tip.classList.add('show');
+    }
+    function hideTip() { tip.classList.remove('show'); }
+    svg.addEventListener('pointerdown', showTip);
+    svg.addEventListener('pointermove', showTip);
+    svg.addEventListener('pointerleave', hideTip);
+    el.onclick = function (ev) {
+      var t = ev.target.closest ? ev.target.closest('[data-cmonth]') : null;
+      if (t) selectClosingMonth(t.getAttribute('data-cmonth'));
+    };
+  }
+
+  /* ============================================================
      RENDER: 📊 요약
      ============================================================ */
   function renderSummary() {
@@ -2028,6 +2288,8 @@
       '<span class="check-sub">목표 ' + esc(manFromWon(hv.goal)) + ' · 목표까지 ' + esc(manFromWon(goalLeft)) + '</span></div>' +
       '<div class="bar forest"><i style="width:' + clamp(goalPct, 0, 100).toFixed(1) + '%"></i></div>' +
       '</section>';
+
+    html += closingCardHtml();
 
     html += '<section class="check-grid" id="card-checks">' +
       '<div class="check-card" data-check="joint">' +
@@ -2080,6 +2342,13 @@
       '</section>';
 
     panel.innerHTML = html;
+
+    var cmEl = $('closing-months');
+    if (cmEl) cmEl.onclick = function (ev) {
+      var b = ev.target.closest ? ev.target.closest('[data-closing-month]') : null;
+      if (b) selectClosingMonth(b.getAttribute('data-closing-month'));
+    };
+    renderClosingChart();
 
     speedChart('chart-joint-speed', {
       budgetMan: (jv.budget || 0) / 10000,

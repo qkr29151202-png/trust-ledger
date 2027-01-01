@@ -56,6 +56,7 @@
 | `recentTrend.totalMan[]` | number[](만원) | 월 총 지출 |
 | `recentTrend.variableMan[]` | number[](만원) | 월 순수 변동비 |
 | `recentTrend.targetMan` | number(만원) | 변동 목표선 |
+| `monthlyClosings[]` | 아래 참고 | **월별 마감(수입·지출·저축)** 배열. 최신 달이 맨 앞. 요약 탭 `월별 마감 · 수입/지출/저축` 카드 + 가로 스크롤 월 칩(`26.12`…) + 월별 추이 미니 차트가 이 배열만 읽어 렌더한다 |
 | `housing.current` | number(원) | 현재 집 자금 |
 | `housing.goal` | number(원) | 목표 집 자금 |
 | `housing.monthlySaving` | number(원) | 월 저축액 |
@@ -99,6 +100,34 @@
 | `posco[]` | 포스코퓨처엠 평단가(101,800원) 0% 대비 수익률 % (소수 2자리) |
 | `etf[]` | ETF·연금 6종 평단가 합산 0% 대비 수익률 % (소수 2자리, 평단가 가중 합산) |
 | `latest` | `{posco, etf}` 마지막 수익률 % |
+
+`monthlyClosings[]` 항목
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `month` | string | `YYYY-MM` (정렬 키, 최신순 정렬은 앱이 한다) |
+| `label` | string | 배지 문구 (예: `2026년 12월 마감`) |
+| `status` | string | `closed` |
+| `incomeBase` | number(원) | 기본 월수입(12월은 부부 기본 861만) / 1~11월은 원장 급여성 수입 합 |
+| `incomeExtra` | number(원) | 추가 수입(지원·상금·상여·금융 등) |
+| `incomeExtraNote` | string | 추가 수입 내역 한 줄 (카드 하단 메모) |
+| `incomeExtraShort` | string(선택) | 카드 부제 라벨 (12월 `지원·상금`, 1~11월 `급여 외`) |
+| `incomeBaseLabel` | string(선택) | `기본` 대신 쓸 라벨 (1~11월 `급여`) |
+| `incomeTotal` | number(원) | 총수입 = `incomeBase + incomeExtra` |
+| `fixed` | number(원) | 고정지출 |
+| `fixedNote` | string | 고정지출 메모 |
+| `variable` | number(원) | 공동 변동지출 |
+| `special` | number(원) | 특별지출(경조사·여행·의복/미용·가전 등 비정기) |
+| `expenseTotal` | number(원) | 총지출 = `fixed + variable + special` |
+| `expenseCore` | number(원) | 고정 + 변동 |
+| `savedBase` | number(원) | `incomeBase - expenseTotal` |
+| `savedTotal` | number(원) | `incomeTotal - expenseTotal` (저축/남은 돈, 마이너스 가능) |
+| `savedCore` | number(원) | `incomeBase - expenseCore` |
+| `savingsTarget` | number(원) | 월 저축 목표(400만) |
+| `savingsRatePct` | number(%) | `savedTotal / incomeTotal * 100` 소수 1자리 |
+| `note` | string | 카드 하단 한 줄 메모(집계 기준) |
+
+`monthlyClosings` 에는 개인용돈 상세·민감 상호명·Apple 등 디지털 결제 상호를 넣지 않는다(아내 모드에도 보이는 카드). 2026-01~11 은 뱅크샐러드 `가계부 내역` 엑셀의 `수입`/`지출` 행만 실거래로 집계(이체·카드대금·내부이동 제외), 2026-12 는 확정 정밀 마감 수치다. 새 달을 추가할 때는 배열 **앞쪽에 prepend** 하고 `patch` 로 `monthlyClosings` 경로만 updateMask 한다.
 
 `index.html` 의 🏠 집·자산 탭 `📈 매수 시점 대비 주식 수익률 추이` 카드가 이 필드만 읽어 차트를 그린다(기간 칩 전체·3개월·1개월, 0% 점선, 터치·호버 툴팁). `stockChart` 에 계좌번호·수량·금액은 넣지 않는다.
 
