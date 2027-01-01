@@ -9,14 +9,14 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="신뢰의 가계부">
 <meta name="theme-color" content="#FFFFFF">
-<meta name="app-version" content="20270101-0856">
+<meta name="app-version" content="20270101-0945">
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=blackpink4">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png?v=blackpink4">
 <link rel="manifest" href="manifest.json">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" crossorigin="anonymous">
 <!-- AI Assistant Guide (v1): Firestore 스키마·ledger_quick.py 사용법은 https://qkr29151202-png.github.io/trust-ledger/AI_GUIDE.md 를 먼저 읽으세요. -->
 <meta name="ai-guide" content="https://qkr29151202-png.github.io/trust-ledger/AI_GUIDE.md">
-<meta name="ai-guide-version" content="v4">
+<meta name="ai-guide-version" content="v5">
 <title>신뢰의 가계부</title>
 <style>
   /* ============================================================
@@ -271,6 +271,13 @@
     background: var(--card); color: var(--quiet); font-size: 11px; font-weight: 500; cursor: pointer;
   }
   .range-chip[aria-pressed="true"] { background: var(--text); color: #FFFFFF; border-color: var(--text); }
+  .ticker-chips { display: flex; gap: 6px; overflow-x: auto; margin: 12px -20px 0; padding: 0 20px 4px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .ticker-chips::-webkit-scrollbar { display: none; }
+  .ticker-chip { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 2px; border: 1px solid var(--line-strong); background: var(--card); color: var(--quiet); font-size: 11px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+  .ticker-chip i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; flex: 0 0 6px; }
+  .ticker-chip[aria-pressed="true"] { background: var(--text); color: #FFFFFF; border-color: var(--text); }
+  .chart-svg .stock-line.ref { stroke-width: 1.2; opacity: .32; }
+  .chart-svg .stock-line.focus { stroke-width: 2.4; }
   .chart-legend .lg-val { font-family: var(--font-num); font-weight: 600; margin-left: 3px; font-variant-numeric: tabular-nums; }
   .chart-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: 10.5px; color: var(--quiet); font-weight: 500; }
   .chart-legend span { display: inline-flex; align-items: center; }
@@ -367,6 +374,33 @@
   .tag.living { color: var(--terracotta); border-color: #E3C6C1; }
   .acct-sub { margin-top: 6px; font-size: 10.5px; color: var(--quiet); font-weight: 500; line-height: 1.5; }
   .acct-sub b { font-family: var(--font-num); color: var(--forest); font-weight: 600; }
+
+  /* ---------- stock accounts (주식 계좌별 현황 · stockAccounts) ---------- */
+  .sa-list { display: flex; flex-direction: column; margin-top: 6px; }
+  .sa-card { border-bottom: 1px solid var(--line); padding: 14px 0 12px; }
+  .sa-card:last-child { border-bottom: 0; padding-bottom: 2px; }
+  .sa-top { display: flex; align-items: center; gap: 8px; }
+  .sa-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; }
+  .sa-name { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; letter-spacing: -0.015em; }
+  .sa-nav { font-family: var(--font-num); font-size: 14px; font-weight: 700; white-space: nowrap; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .sa-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+  .sa-badge { font-size: 9.5px; font-weight: 600; padding: 2px 6px; border-radius: 2px; border: 1px solid var(--line-strong); background: transparent; color: var(--quiet); line-height: 1.45; word-break: keep-all; font-variant-numeric: tabular-nums; }
+  .sa-badge.hold { color: var(--forest); border-color: #C9D9CC; }
+  .sa-stats { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 8px; font-size: 10.5px; color: var(--quiet); font-weight: 500; line-height: 1.5; }
+  .sa-stats b { font-family: var(--font-num); font-weight: 600; color: var(--text); margin-left: 3px; font-variant-numeric: tabular-nums; }
+  .sa-stats b.up { color: var(--terracotta); }
+  .sa-stats b.down { color: var(--navy); }
+  .sa-holdings { margin-top: 8px; border-top: 1px dashed var(--line-strong); }
+  .sa-holding { padding: 8px 0 2px; }
+  .sa-holding + .sa-holding { border-top: 1px solid var(--line); }
+  .sh-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .sh-name { min-width: 0; font-size: 11.5px; font-weight: 600; color: var(--text); letter-spacing: -0.01em; }
+  .sh-val { flex: 0 0 auto; font-family: var(--font-num); font-size: 11.5px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .sh-meta { margin-top: 3px; font-size: 10px; font-weight: 500; color: var(--quiet); line-height: 1.5; font-variant-numeric: tabular-nums; }
+  .sh-meta b { font-family: var(--font-num); font-weight: 700; }
+  .sh-meta b.up, .card-sub b.up { color: var(--terracotta); }
+  .sh-meta b.down, .card-sub b.down { color: var(--navy); }
+  .card-sub b { font-family: var(--font-num); font-weight: 600; font-variant-numeric: tabular-nums; }
 
   /* ---------- allowance details ---------- */
   .detail-list { list-style: none; margin: 10px 0 0; padding: 0; }
@@ -580,6 +614,7 @@
   var donutSel = {};
   var donutState = {};
   var stockRange = 'all';
+  var stockTicker = 'all';
   var closingMonth = null;
   var platformAuthAvailable = false;
   var faceIdBusy = false;
@@ -652,7 +687,7 @@
   function eokOrMan(w) { w = Number(w) || 0; return w >= 100000000 ? (w / 100000000).toFixed(2) + '억' : manFromWon(w); }
   function fmtPct(a, b) { return b ? (a / b * 100) : 0; }
   function pct1(a, b) { return fmtPct(a, b).toFixed(1) + '%'; }
-  /* "12/1~23 원장 기준 · 12/24~30 뱅크샐러드 내역 반영" → "12/1~30 기준" (카드 실적 부제 1줄용) */
+  /* "M/D~D 원장 기준 · M/D~D 뱅크샐러드 내역 반영" → "M/D~D 기준" (카드 실적 부제 1줄용) */
   function shortPeriodNote(s) {
     var segs = String(s || '').split(' · ');
     var start = '', endDay = '';
@@ -684,6 +719,16 @@
     var a = parseYmd(fromStr), b = parseYmd(toStr);
     if (!a || !b) return null;
     return Math.round((b - a) / 86400000);
+  }
+  /* 현재 달(meta.month, 예: 2027-01)의 월 숫자 — 화면 문구의 월 하드코딩 대체 */
+  function monthNo() {
+    var mm = Number(String((shared && shared.meta && shared.meta.month) || '').slice(5, 7));
+    return mm || (new Date().getMonth() + 1);
+  }
+  /* YYYY-MM → "YYYY년 M월" */
+  function yearMonthKo(s) {
+    var m = /^(\d{4})-(\d{1,2})/.exec(String(s || ''));
+    return m ? (+m[1]) + '년 ' + (+m[2]) + '월' : '';
   }
 
   /* ============================================================
@@ -1625,7 +1670,7 @@
       var cx = X(dd);
       cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.style.display = '';
       var pace = budget * dd / 31;
-      var html = '<div class="tip-day">12월 ' + dd + '일</div>';
+      var html = '<div class="tip-day">' + monthNo() + '월 ' + dd + '일</div>';
       if (dd <= len && typeof cum[dd - 1] === 'number') {
         var v = cum[dd - 1];
         var df = v - pace;
@@ -1821,7 +1866,7 @@
     s += '<circle class="speed-hot" r="4.5" cx="0" cy="0" style="display:none"></circle>';
     s += '<rect class="chart-hit" x="' + padL + '" y="' + padT + '" width="' + pw + '" height="' + ph + '" fill="transparent"></rect>';
     var histLegend = hasHist ? ('<span><i style="background:var(--navy)"></i>실측 (' + esc(hist[0].month) + '~' + esc(hist[hm].month) + ')</span>') : '';
-    el.innerHTML = '<svg class="chart-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="2028년 7월 내 집 마련 추세선">' + s + '</svg>' +
+    el.innerHTML = '<svg class="chart-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc((yearMonthKo(h.goalDate) || '목표 시점') + ' 내 집 마련 추세선') + '">' + s + '</svg>' +
       '<div class="chart-tip" role="status"></div>' +
       '<div class="chart-legend">' +
       histLegend +
@@ -1865,14 +1910,69 @@
     svg.addEventListener('pointerleave', hide);
   }
 
-  /* 매수 시점(평단가 0%) 대비 보유 주식·ETF 누적 수익률 추이 */
+  /* 매수 시점(평단가 0%) 대비 보유 주식·ETF 누적 수익률 추이
+     · 전체 비교 = 포스코퓨처엠 vs ETF·연금 6종 (stockChart.posco / etf)
+     · 종목 칩 = stockChart.tickers[code] 개별 추이(굵게) + 전체 2줄(흐린 참고선) */
   var STOCK_COLORS = { posco: '#1E3A5F', etf: '#B84A39' };
+  var STOCK_TICKER_COLORS = { '003670': '#1E3A5F', '360750': '#B84A39', '133690': '#2E6F40', '0041E0': '#C28B2B', '0082V0': '#7A3E65', '0072R0': '#4A6572', '476760': '#0E7490' };
   var STOCK_RANGES = [['all', '전체'], ['3m', '3개월'], ['1m', '1개월']];
+
+  function stockTickerColor(t, i) {
+    return (t && STOCK_TICKER_COLORS[t.code]) || paletteColor(i);
+  }
 
   function fmtSignedPct(v, dec) {
     var n = Number(v) || 0;
     var d = (dec == null) ? 1 : dec;
     return (n > 0 ? '+' : '') + n.toFixed(d) + '%';
+  }
+
+  /* 주식 계좌별 현황 — Firestore stockAccounts 전용(수치 하드코딩 없음) */
+  var SA_COLORS = { 'nh-brokerage': '#1E3A5F', 'dc': '#7A3E65', 'pension-savings': '#2E6F40', 'isa': '#C28B2B' };
+  function dashDate(s) { return String(s || '').replace(/-/g, '.'); }
+  function sgnClass(v) { return Number(v) > 0 ? 'up' : (Number(v) < 0 ? 'down' : ''); }
+  function signedManRounded(n) {
+    n = Number(n) || 0;
+    return (n > 0 ? '+' : (n < 0 ? '-' : '')) + fmtMan(Math.round(Math.abs(n) / 10000), { dec: 0 });
+  }
+  function manRoundFromWon(n) {
+    return fmtMan(Math.round((Number(n) || 0) / 10000), { dec: 0 });
+  }
+  function signedWonText(n) {
+    n = Number(n) || 0;
+    return (n > 0 ? '+' : (n < 0 ? '-' : '')) + nf(Math.abs(Math.round(n))) + '원';
+  }
+  function stockAccountHtml(a) {
+    var color = SA_COLORS[a.key] || paletteForKey(a.key || a.name);
+    var pc = sgnClass(a.pnl);
+    var badges = '';
+    if (a.note) badges += '<span class="sa-badge hold">' + esc(a.note) + '</span>';
+    if (a.isa) {
+      var isa = a.isa;
+      var term = (String(isa.maturity || '').indexOf('9999') === 0) ? '(무기한)' : '';
+      badges += '<span class="sa-badge">가입 ' + esc(dashDate(isa.openDate)) + ' · 의무가입 종료 ' + esc(dashDate(isa.mandatoryEnd)) + ' · 만기 ' + esc(dashDate(isa.maturity)) + term + '</span>';
+      badges += '<span class="sa-badge">올해 납입가능 한도 ' + esc(won(isa.yearLimit)) + '</span>';
+    }
+    var stats = '<div class="sa-stats">' +
+      '<span>평가손익 <b class="' + pc + '">' + esc(signedWonText(a.pnl)) + '</b></span>' +
+      '<span>수익률 <b class="' + pc + '">' + esc(fmtSignedPct(a.pnlPct, 2)) + '</b></span>' +
+      (a.cash != null ? '<span>' + esc(a.cashLabel || '현금') + '<b>' + esc(won(a.cash)) + '</b></span>' : '') +
+      (a.riskPct != null ? '<span>위험자산비율<b>' + esc(Number(a.riskPct).toFixed(2) + '%') + '</b></span>' : '') +
+      '</div>';
+    var hold = (a.holdings || []).map(function (h) {
+      return '<div class="sa-holding" data-code="' + esc(h.code || '') + '">' +
+        '<div class="sh-row"><span class="sh-name">' + esc(h.name) + '</span><span class="sh-val">' + esc(won(h.value)) + '</span></div>' +
+        '<div class="sh-meta">' + esc(nf(h.qty)) + '주 · 평단 ' + esc(won(h.avg)) + ' · 현재가 ' + esc(won(h.price)) + ' · <b class="' + sgnClass(h.pnlPct) + '">' + esc(fmtSignedPct(h.pnlPct, 2)) + '</b></div>' +
+        '</div>';
+    }).join('');
+    return '<div class="sa-card" data-stock-account="' + esc(a.key || '') + '">' +
+      '<div class="sa-top"><span class="sa-dot" style="background:' + esc(color) + '"></span>' +
+      '<span class="sa-name">' + esc(a.name) + '</span>' +
+      '<span class="sa-nav">' + esc(won(a.nav)) + '</span></div>' +
+      (badges ? '<div class="sa-badges">' + badges + '</div>' : '') +
+      stats +
+      (hold ? '<div class="sa-holdings">' + hold + '</div>' : '') +
+      '</div>';
   }
 
   function renderStockChart() {
@@ -1881,6 +1981,14 @@
     var sc = shared.stockChart || {};
     var dates = sc.dates || [], pAll = sc.posco || [], eAll = sc.etf || [];
     if (!dates.length || dates.length !== pAll.length || dates.length !== eAll.length) { el.innerHTML = ''; return; }
+    var nm = sc.names || {};
+    var np = nm.posco || '포스코퓨처엠', ne = nm.etf || 'ETF·연금 6종';
+    var tickers = Array.isArray(sc.tickers) ? sc.tickers : [];
+    var tickerIdx = -1;
+    for (var tq = 0; tq < tickers.length; tq++) if (tickers[tq].code === stockTicker) tickerIdx = tq;
+    var tk = tickerIdx >= 0 ? tickers[tickerIdx] : null;
+    if (tk && !(tk.series && tk.series.length === dates.length)) tk = null;
+    var tkColor = tk ? stockTickerColor(tk, tickerIdx) : '';
     var startIdx = 0;
     if (stockRange !== 'all') {
       var back = stockRange === '3m' ? 3 : 1;
@@ -1895,11 +2003,26 @@
       if (dates.length - startIdx < 2) startIdx = Math.max(0, dates.length - 2);
     }
     var ds = dates.slice(startIdx), pv = pAll.slice(startIdx), ev = eAll.slice(startIdx);
+    var kv = tk ? tk.series.slice(startIdx) : null;
     var n = ds.length;
+    var lines;
+    if (tk) {
+      /* 포스코퓨처엠을 고르면 전체 비교의 포스코 선과 같은 선이므로 참고선에서 뺀다 */
+      var skipPoscoRef = (tk.kind === 'stock') || (tk.name === np);
+      lines = [];
+      if (!skipPoscoRef) lines.push({ key: 'posco', name: np, color: STOCK_COLORS.posco, vals: pv, cls: 'ref' });
+      lines.push({ key: 'etf', name: ne, color: STOCK_COLORS.etf, vals: ev, cls: 'ref' });
+      lines.push({ key: 'ticker', name: tk.name, color: tkColor, vals: kv, cls: 'focus' });
+    } else {
+      lines = [{ key: 'posco', name: np, color: STOCK_COLORS.posco, vals: pv, cls: '' },
+               { key: 'etf', name: ne, color: STOCK_COLORS.etf, vals: ev, cls: '' }];
+    }
+    var allVals = [];
+    lines.forEach(function (ln) { allVals = allVals.concat(ln.vals); });
     var W = 340, H = 214, padL = 40, padR = 12, padT = 16, padB = 24;
     var pw = W - padL - padR, ph = H - padT - padB;
-    var minV = Math.min(0, Math.min.apply(null, pv.concat(ev)));
-    var maxV = Math.max(0, Math.max.apply(null, pv.concat(ev)));
+    var minV = Math.min(0, Math.min.apply(null, allVals));
+    var maxV = Math.max(0, Math.max.apply(null, allVals));
     if (maxV - minV < 2) maxV = minV + 2;
     var rawStep = (maxV - minV) / 4;
     var mag = Math.pow(10, Math.floor(Math.log(rawStep) / Math.LN10));
@@ -1923,41 +2046,44 @@
     }
     var y0 = Y(0);
     s += '<text class="zero-lbl" x="' + (padL + 3) + '" y="' + (y0 - 4).toFixed(1) + '" font-size="9">평단가 0%</text>';
-    var pPts = [], ePts = [];
-    for (var j = 0; j < n; j++) {
-      pPts.push([X(j), Y(pv[j])]);
-      ePts.push([X(j), Y(ev[j])]);
-    }
-    s += '<path class="stock-line" d="' + splinePath(pPts, padT, padT + ph) + '" style="stroke:' + STOCK_COLORS.posco + '"></path>';
-    s += '<path class="stock-line" d="' + splinePath(ePts, padT, padT + ph) + '" style="stroke:' + STOCK_COLORS.etf + '"></path>';
-    var lp = pv[n - 1], le = ev[n - 1];
-    s += '<circle cx="' + X(n - 1).toFixed(1) + '" cy="' + Y(lp).toFixed(1) + '" r="3.6" style="fill:' + STOCK_COLORS.posco + ';stroke:var(--card);stroke-width:2"></circle>';
-    s += '<circle cx="' + X(n - 1).toFixed(1) + '" cy="' + Y(le).toFixed(1) + '" r="3.6" style="fill:' + STOCK_COLORS.etf + ';stroke:var(--card);stroke-width:2"></circle>';
-    s += '<text class="pt-label" x="' + (X(n - 1) - 5).toFixed(1) + '" y="' + Math.max(11, Y(lp) - 10).toFixed(1) + '" text-anchor="end" font-size="9.5" style="fill:' + STOCK_COLORS.posco + ';paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">' + esc(fmtSignedPct(lp)) + '</text>';
-    s += '<text class="pt-label" x="' + (X(n - 1) - 5).toFixed(1) + '" y="' + Math.max(11, Y(le) + 17).toFixed(1) + '" text-anchor="end" font-size="9.5" style="fill:' + STOCK_COLORS.etf + ';paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">' + esc(fmtSignedPct(le)) + '</text>';
+    /* 참고선(흐린 선)을 먼저, 선택 종목(굵은 선)을 마지막에 그린다 */
+    lines.forEach(function (ln) {
+      var pts = [];
+      for (var j = 0; j < n; j++) pts.push([X(j), Y(ln.vals[j])]);
+      s += '<path class="stock-line' + (ln.cls ? ' ' + ln.cls : '') + '" data-series="' + ln.key + '" d="' + splinePath(pts, padT, padT + ph) + '" style="stroke:' + ln.color + '"></path>';
+    });
+    lines.forEach(function (ln, li) {
+      var lv = ln.vals[n - 1];
+      s += '<circle cx="' + X(n - 1).toFixed(1) + '" cy="' + Y(lv).toFixed(1) + '" r="' + (ln.cls === 'ref' ? 2.8 : 3.6) + '" style="fill:' + ln.color + ';stroke:var(--card);stroke-width:2"></circle>';
+      if (ln.cls === 'ref') return; /* 참고선 값은 범례에만 표시 */
+      var ly = (lines.length === 2 && !lines[0].cls && li === 1) ? (Y(lv) + 17) : (Y(lv) - 10);
+      s += '<text class="pt-label" x="' + (X(n - 1) - 5).toFixed(1) + '" y="' + Math.max(11, ly).toFixed(1) + '" text-anchor="end" font-size="9.5" style="fill:' + ln.color + ';paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round">' + esc(fmtSignedPct(lv)) + '</text>';
+    });
     var ticks = [0, Math.floor((n - 1) / 2), n - 1].filter(function (v, k, arr) { return k === 0 || v !== arr[k - 1]; });
     ticks.forEach(function (ti) {
       var anc = ti === 0 ? 'start' : (ti === n - 1 ? 'end' : 'middle');
       s += '<text x="' + X(ti).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="' + anc + '" font-size="9">' + esc(ymdd(ds[ti])) + '</text>';
     });
     s += '<line class="stock-cross" x1="0" y1="' + padT + '" x2="0" y2="' + (padT + ph) + '" style="display:none"></line>';
-    s += '<circle class="stock-hot" data-h="posco" r="4.5" cx="0" cy="0" style="display:none;fill:' + STOCK_COLORS.posco + '"></circle>';
-    s += '<circle class="stock-hot" data-h="etf" r="4.5" cx="0" cy="0" style="display:none;fill:' + STOCK_COLORS.etf + '"></circle>';
+    lines.forEach(function (ln) {
+      s += '<circle class="stock-hot" data-h="' + ln.key + '" r="4.5" cx="0" cy="0" style="display:none;fill:' + ln.color + '"></circle>';
+    });
     s += '<rect class="chart-hit" x="' + padL + '" y="' + padT + '" width="' + pw + '" height="' + ph + '" fill="transparent"></rect>';
-    var nm = sc.names || {};
-    var np = nm.posco || '포스코퓨처엠', ne = nm.etf || 'ETF·연금 6종';
+    var legendLines = tk ? [lines[lines.length - 1]].concat(lines.slice(0, lines.length - 1)) : lines;
     el.innerHTML = '<svg class="chart-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="매수 시점(평단가 0%) 대비 주식 수익률 추이">' + s + '</svg>' +
       '<div class="chart-tip" role="status"></div>' +
       '<div class="chart-legend">' +
-      '<span><i style="background:' + STOCK_COLORS.posco + '"></i>' + esc(np) + ' <b class="lg-val" style="color:' + STOCK_COLORS.posco + '">' + esc(fmtSignedPct(pAll[pAll.length - 1])) + '</b></span>' +
-      '<span><i style="background:' + STOCK_COLORS.etf + '"></i>' + esc(ne) + ' <b class="lg-val" style="color:' + STOCK_COLORS.etf + '">' + esc(fmtSignedPct(eAll[eAll.length - 1])) + '</b></span>' +
+      legendLines.map(function (ln) {
+        return '<span><i style="background:' + ln.color + '"></i>' + esc(ln.name) + ' <b class="lg-val" style="color:' + ln.color + '">' + esc(fmtSignedPct(ln.vals[n - 1])) + '</b></span>';
+      }).join('') +
       '<span><i class="dash"></i>평단가 0%</span>' +
       '</div>';
     var svg = el.querySelector('svg'), tip = el.querySelector('.chart-tip');
     var cross = svg.querySelector('.stock-cross');
-    var hotP = svg.querySelector('.stock-hot[data-h="posco"]'), hotE = svg.querySelector('.stock-hot[data-h="etf"]');
+    var hots = qsa('.stock-hot', svg);
     function hide() {
-      cross.style.display = 'none'; hotP.style.display = 'none'; hotE.style.display = 'none';
+      cross.style.display = 'none';
+      hots.forEach(function (h) { h.style.display = 'none'; });
       tip.classList.remove('show');
     }
     function show(clientX) {
@@ -1966,11 +2092,14 @@
       var idx = clamp(Math.round((vx - padL) / pw * (n - 1)), 0, n - 1);
       var cx = X(idx);
       cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.style.display = '';
-      hotP.setAttribute('cx', cx); hotP.setAttribute('cy', Y(pv[idx])); hotP.style.display = '';
-      hotE.setAttribute('cx', cx); hotE.setAttribute('cy', Y(ev[idx])); hotE.style.display = '';
+      lines.forEach(function (ln, li) {
+        if (!hots[li]) return;
+        hots[li].setAttribute('cx', cx); hots[li].setAttribute('cy', Y(ln.vals[idx])); hots[li].style.display = '';
+      });
       tip.innerHTML = '<div class="tip-day">' + esc(String(ds[idx]).replace(/-/g, '.')) + '</div>' +
-        '<div class="tip-row"><i style="background:' + STOCK_COLORS.posco + '"></i>' + esc(np) + ' <b>' + esc(fmtSignedPct(pv[idx])) + '</b></div>' +
-        '<div class="tip-row"><i style="background:' + STOCK_COLORS.etf + '"></i>' + esc(ne) + ' <b>' + esc(fmtSignedPct(ev[idx])) + '</b></div>';
+        legendLines.map(function (ln) {
+          return '<div class="tip-row"><i style="background:' + ln.color + '"></i>' + esc(ln.name) + ' <b>' + esc(fmtSignedPct(ln.vals[idx])) + '</b></div>';
+        }).join('');
       tip.style.left = clamp(cx / W * 100, 24, 76) + '%';
       tip.classList.add('show');
     }
@@ -2387,7 +2516,7 @@
     /* 카드별 실적 — 기본 1줄 요약, 상세 내역(note)은 '내역' 눌렀을 때만 펼침 */
     var cardsSub = shortPeriodNote(m.periodNote);
     html += '<section class="card" id="card-card-progress">' +
-      '<div class="card-head"><div><h2 class="card-title">12월 카드별 실적 현황</h2>' +
+      '<div class="card-head"><div><h2 class="card-title">' + monthNo() + '월 카드별 실적 현황</h2>' +
       (cardsSub ? '<p class="card-sub">' + esc(cardsSub) + '</p>' : '') + '</div></div>' +
       '<div class="card-prog-list">' +
       cards.map(function (c) {
@@ -2423,7 +2552,7 @@
     var dailyAllow = remainDays > 0 ? jvLeft / remainDays : jvLeft;
     html += '<section class="card" id="card-joint-donut">' +
       '<div class="card-head"><div><h2 class="card-title">공동 변동지출 구성</h2>' +
-      '<p class="card-sub">12/1~' + (jv.day || '') + ' · 한도 ' + esc(manFromWon(jv.budget)) + '</p></div>' +
+      '<p class="card-sub">' + monthNo() + '/1~' + (jv.day || '') + ' · 한도 ' + esc(manFromWon(jv.budget)) + '</p></div>' +
       '<span class="chip good">' + fmtPct(jv.used, jv.budget).toFixed(1) + '% 사용</span></div>' +
       '<div class="pie-top"><span class="pie-total">' + esc(manFromWon(jv.used)) + '</span>' +
       '<span class="pie-sub">사용 · 한도 ' + esc(manFromWon(jv.budget)) + '의 <b>' + fmtPct(jv.used, jv.budget).toFixed(1) + '%</b></span></div>' +
@@ -2448,7 +2577,7 @@
     /* 주요 지출 내역 */
     html += '<section class="card" id="card-tx">' +
       '<div class="card-head"><div><h2 class="card-title">주요 지출 내역</h2>' +
-      '<p class="card-sub">12월 공동 지출 · 경조사·특별지출 포함 (금액 큰 순 아님, 최신순)</p></div>' +
+      '<p class="card-sub">' + monthNo() + '월 공동 지출 · 경조사·특별지출 포함 (금액 큰 순 아님, 최신순)</p></div>' +
       '<span class="chip">' + txs.length + '건</span></div>' +
       '<ul class="tx-list">' +
       txs.map(function (t) {
@@ -2576,12 +2705,33 @@
         '</section>';
     }
 
-    /* 매수 시점 대비 주식 수익률 추이 (Firestore stockChart 전용 · 수치 하드코딩 없음) */
+    /* 주식 계좌별 현황 (Firestore stockAccounts 전용 · 수치 하드코딩 없음) */
     var sc = shared.stockChart || {};
+    var stockAccounts = shared.stockAccounts || [];
+    if (stockAccounts.length) {
+      var saNav = stockAccounts.reduce(function (s, a) { return s + (Number(a.nav) || 0); }, 0);
+      var saPnl = stockAccounts.reduce(function (s, a) { return s + (Number(a.pnl) || 0); }, 0);
+      html += '<section class="card" id="card-stock-accounts">' +
+        '<div class="card-head"><div><h2 class="card-title">주식 계좌별 현황</h2>' +
+        '<p class="card-sub">' + (sc.asOf ? esc(dashDate(sc.asOf)) + ' 종가 기준 · ' : '') + stockAccounts.length + '개 계좌 순자산 ' + esc(manRoundFromWon(saNav)) +
+        ' · 평가손익 <b class="' + sgnClass(saPnl) + '">' + esc(signedManRounded(saPnl)) + '</b></p></div></div>' +
+        '<div class="sa-list">' + stockAccounts.map(stockAccountHtml).join('') + '</div>' +
+        '</section>';
+    }
+
+    /* 매수 시점 대비 주식 수익률 추이 (Firestore stockChart 전용 · 수치 하드코딩 없음) */
     if (sc.dates && sc.dates.length && sc.posco && sc.etf) {
+      var tickers = Array.isArray(sc.tickers) ? sc.tickers : [];
       html += '<section class="card" id="card-stock-chart">' +
         '<div class="card-head"><div><h2 class="card-title">매수 시점 대비 주식 수익률 추이</h2>' +
-        '<p class="card-sub">평단가 0% 기준 · ' + esc(String(sc.dates[0] || '').replace(/-/g, '.')) + ' ~ ' + esc(String(sc.dates[sc.dates.length - 1] || '').replace(/-/g, '.')) + ' 종가</p></div></div>' +
+        '<p class="card-sub">평단가 0% 기준 · ' + esc(dashDate(sc.dates[0])) + ' ~ ' + esc(dashDate(sc.dates[sc.dates.length - 1])) + ' 종가' + (tickers.length ? ' · 종목 칩으로 세부 종목별 추이' : '') + '</p></div></div>' +
+        (tickers.length ? '<div class="ticker-chips" id="stock-tickers" role="group" aria-label="종목 선택">' +
+          '<button type="button" class="ticker-chip" data-ticker="all" aria-pressed="' + (stockTicker === 'all' ? 'true' : 'false') + '">전체 비교</button>' +
+          tickers.map(function (t, ti) {
+            return '<button type="button" class="ticker-chip" data-ticker="' + esc(t.code) + '" aria-pressed="' + (stockTicker === t.code ? 'true' : 'false') + '">' +
+              '<i style="background:' + stockTickerColor(t, ti) + '"></i>' + esc(t.name) + '</button>';
+          }).join('') +
+          '</div>' : '') +
         '<div class="range-chips" id="stock-filters" role="group" aria-label="기간 선택">' +
         STOCK_RANGES.map(function (r) {
           return '<button type="button" class="range-chip" data-range="' + r[0] + '" aria-pressed="' + (stockRange === r[0] ? 'true' : 'false') + '">' + r[1] + '</button>';
@@ -2614,6 +2764,17 @@
           renderStockChart();
         });
       });
+      if ($('stock-tickers')) {
+        qsa('.ticker-chip', $('stock-tickers')).forEach(function (b) {
+          b.addEventListener('click', function () {
+            stockTicker = b.getAttribute('data-ticker') || 'all';
+            qsa('.ticker-chip', $('stock-tickers')).forEach(function (x) {
+              x.setAttribute('aria-pressed', x.getAttribute('data-ticker') === stockTicker ? 'true' : 'false');
+            });
+            renderStockChart();
+          });
+        });
+      }
       renderStockChart();
     }
 
@@ -2654,7 +2815,7 @@
     /* 개인용돈 도넛 */
     html += '<section class="card" id="card-personal-donut">' +
       '<div class="card-head"><div><h2 class="card-title">개인용돈 구성</h2>' +
-      '<p class="card-sub">12/1~' + (pa.day || '') + ' · 한도 ' + esc(manFromWon(pa.budget)) + '</p></div>' +
+      '<p class="card-sub">' + monthNo() + '/1~' + (pa.day || '') + ' · 한도 ' + esc(manFromWon(pa.budget)) + '</p></div>' +
       '<span class="chip over">' + ratio.toFixed(1) + '%</span></div>' +
       '<div class="pie-top"><span class="pie-total">' + esc(manFromWon(pa.used)) + '</span>' +
       '<span class="pie-sub">사용 · <b>' + ratio.toFixed(1) + '%' + (over > 0 ? ' 초과' : '') + '</b></span></div>' +

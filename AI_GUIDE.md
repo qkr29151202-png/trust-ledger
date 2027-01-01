@@ -71,7 +71,8 @@
 | `accounts[]` | 아래 참고 | 계좌별 잔고·예금 만기 카드 |
 | `guide[]` | string[] | 공동 지출 가이드 (아내 모드에도 보임) |
 | `transactions[]` | `{id, date, where, category, amount, note?}` | 주요 지출 내역(최신순). `add-tx`로 1건 추가 |
-| `stockChart` | map | 매수 시점(평단가 0%) 대비 보유 주식·ETF 누적 수익률 추이 — `update-stocks`가 네이버 금융 일봉 종가로 생성. 아래 참고 |
+| `stockChart` | map | 매수 시점(평단가 0%) 대비 보유 주식·ETF 누적 수익률 추이 + 7종목 개별 `tickers` — `update-stocks`가 네이버 금융 일봉 종가로 생성. 아래 참고 |
+| `stockAccounts[]` | 아래 참고 | NH 실계좌 4개(종합매매·DC형 퇴직연금·연금저축펀드·중개형 ISA) 현황 카드 — `update-stocks`가 생성·갱신. 아래 참고 |
 | `wifePinAlgo/Salt/Hash/SetAt` | string | 아내 PIN 해시. **앱이 직접 쓴다. 손으로 넣지 않는다** (없으면 "처음 설정" 상태) |
 
 `accounts[]` 항목
@@ -98,8 +99,25 @@
 | `names.posco`, `names.etf` | 범례 이름 (`포스코퓨처엠`, `ETF·연금 6종`) |
 | `dates[]` | 거래일 배열 `YYYY-MM-DD` (길이 150) |
 | `posco[]` | 포스코퓨처엠 평단가(101,800원) 0% 대비 수익률 % (소수 2자리) |
-| `etf[]` | ETF·연금 6종 평단가 합산 0% 대비 수익률 % (소수 2자리, 평단가 가중 합산) |
+| `etf[]` | ETF·연금 6종 평단가 합산 0% 대비 수익률 % (소수 2자리, 취득금액 가중 합산) |
 | `latest` | `{posco, etf}` 마지막 수익률 % |
+| `tickers[]` | 7종목 개별 시리즈 `{code, name, kind, series[], latest}`. `kind`는 `stock`(포스코퓨처엠) 또는 `etf`. `series`(길이 150)는 종목별 가중 평단가(취득금액/수량) 0% 대비 수익률 % 소수 2자리. 종목 칩 선택 시 이 시리즈를 굵은 선으로 그리고 `posco`·`etf` 두 줄을 흐린 참고선으로 남긴다 |
+
+`stockAccounts[]` 항목 (`update-stocks` 명령이 생성·갱신)
+
+| 필드 | 설명 |
+|---|---|
+| `key`, `name`, `type` | `nh-brokerage`(NH 종합매매) · `dc`(DC형 퇴직연금) · `pension-savings`(연금저축펀드) · `isa`(중개형 ISA). `type`은 `brokerage` \| `pension` |
+| `nav` | 계좌 순자산(원) = `eval` + `cash` |
+| `eval` | 보유 종목 평가금액 합계(원) |
+| `cash`, `cashLabel` | 예수금·현금성자산(원)과 라벨(`예수금(USD)` · `현금성자산` · `예수금` · `현금`) |
+| `pnl`, `pnlPct` | 계좌 평가손익(원)과 수익률(%, 소수 2자리 절사 — 증권사 표기와 같게). NH 기준으로 DC형만 매입금액에 현금성자산을 포함해 계산한다 |
+| `riskPct`(선택) | DC형 위험자산비율(%). `holdings[].risk`가 있는 계좌에만 계산 |
+| `note` | 카드 배지 문구. 연금 3계좌(DC·연금저축·중개형 ISA)은 `장기 홀딩 · 손절 없음`, NH 종합매매는 `장기 보유` |
+| `isa`(선택) | 중개형 ISA 메타 `{openDate, mandatoryEnd, maturity, yearLimit}` — 가입일·의무가입 종료일·만기일(`9999-12-31` → `(무기한)` 표시)·올해 납입가능 한도(원) |
+| `holdings[]` | `{code, name, qty, avg, price, value, pnl, pnlPct}` — 종목명·주수·평단가·현재가·평가액·평가손익·수익률 |
+
+`stockAccounts`에는 계좌번호·실명·전화번호·주소를 넣지 않는다. 계좌 `nav`(stockAccounts) 합계는 `accounts`의 `stock`(평가액, USD 현금 제외) + `dc` + `isa`(= 연금저축펀드 + 중개형 ISA)와 같아야 한다.
 
 `monthlyClosings[]` 항목
 
@@ -129,7 +147,7 @@
 
 `monthlyClosings` 에는 개인용돈 상세·민감 상호명·Apple 등 디지털 결제 상호를 넣지 않는다(아내 모드에도 보이는 카드). 2026-01~11 은 뱅크샐러드 `가계부 내역` 엑셀의 `수입`/`지출` 행만 실거래로 집계(이체·카드대금·내부이동 제외), 2026-12 는 확정 정밀 마감 수치다. 새 달을 추가할 때는 배열 **앞쪽에 prepend** 하고 `patch` 로 `monthlyClosings` 경로만 updateMask 한다.
 
-`index.html` 의 🏠 집·자산 탭 `📈 매수 시점 대비 주식 수익률 추이` 카드가 이 필드만 읽어 차트를 그린다(기간 칩 전체·3개월·1개월, 0% 점선, 터치·호버 툴팁). `stockChart` 에 계좌번호·수량·금액은 넣지 않는다.
+`index.html` 의 🏠 집·자산 탭 `📈 매수 시점 대비 주식 수익률 추이` 카드가 이 필드만 읽어 차트를 그린다(종목 칩 `전체 비교`+7종목·기간 칩 전체·3개월·1개월, 0% 점선, 터치·호버 툴팁). `stockAccounts`는 같은 탭의 `주식 계좌별 현황` 카드가 읽는다. `stockChart` 에 계좌번호·수량·금액은 넣지 않는다.
 
 ### 2.2 `ledger_private/dohyeob`
 
@@ -192,7 +210,7 @@ python3 scripts/ledger_quick.py update-stocks
 - 쓰기는 `updateMask` + `currentDocument.updateTime` 선조건으로만 하며, 커밋 뒤 재조회로 각 경로를 검증해 `검증 ✓` 를 출력한다. `✗` 가 나오면 재조회 값을 확인한다.
 - `del-tx` 는 **정확히 1건**과 일치할 때만 삭제한다(0건·2건 이상은 후보 목록을 출력하고 종료 코드 2).
 - `set` 의 값 예: 숫자 `412300` · 문자열 `'"2027-01-16"'` · 불리언 `true` · 배열 `[1,2,3]` · 객체 `{"name":"월세","amount":1000000}`.
-- `update-stocks` 는 보유 7종목(포스코퓨처엠 `003670` 179주 평단 101,800원 + ETF 6종)의 네이버 금융 일봉(`fchart.stock.naver.com`) 종가를 읽어 ① `stockChart` (최근 150거래일, 평단가 0% 대비 수익률 %) ② `assets.items` 의 `stock`·`dc`·`isa` 평가액, `assets.groups`(`housing`/`retirement`), `assets.total`, `accounts` 의 같은 계좌, `housing.current`(집 자금) 를 한 커밋으로 갱신한다. **15:35 KST 이전에 돌리면 오늘 장중 행은 제외**하고 마지막 종가까지로 계산한다(휴장일은 자동으로 직전 거래일). 보유 수량·평단가·계좌 배분 설정은 `ledger_quick.py` 상단 `STOCK_*` 상수에 있다.
+- `update-stocks` 는 보유 7종목(포스코퓨처엠 `003670` 179주 + ETF 6종)의 네이버 금융 일봉(`fchart.stock.naver.com`) 종가를 읽어 ① `stockChart` (최근 150거래일, 평단가 0% 대비 수익률 % + `tickers` 7종목 개별) ② `stockAccounts` (4개 계좌 현황·보유 종목별 평가) ③ `assets.items` 의 `stock`·`dc`·`isa` 평가액, `assets.groups`(`housing`/`retirement`), `assets.total`, `accounts` 의 같은 계좌, `housing.current`(집 자금) ④ 현재 달이 `housing.history` 마지막 항목이면 그 값을 `housing.current`와 같은 만원 값으로 맞춤 — 을 한 커밋으로 갱신한다. **15:35 KST 이전에 돌리면 오늘 장중 행은 제외**하고 마지막 종가까지로 계산한다(휴장일은 자동으로 직전 거래일). 보유 수량·평단가·취득금액(`cost`)·계좌 배분·현금성자산 설정은 `ledger_quick.py` 상단 `STOCK_ACCOUNTS` 하나에 있다.
 
 ## 4. 반영 후 체크리스트
 

@@ -30,10 +30,10 @@ Firestore REST(테스트 모드, 인증 없음)로 읽고,
               ledger_shared/main 의 아내 PIN 해시(wifePinHash 등)를 제거해 '처음 설정' 상태로 되돌린다.
   update-stocks
               네이버 금융 일봉 종가로 stockChart(매수 시점=평단가 0% 대비
-              포스코퓨처엠·ETF·연금 6종 수익률, 최근 150거래일)를 다시 만들고,
-              같은 종가로 자산 평가액(포스코퓨처엠 179주·DC형·연저펀·ISA·집 자금·전체 자산)을
-              한 번에 갱신한다. 장 마감(15:35) 전에는 오늘 장중 행을 제외하고
-              마지막 종가까지로 계산한다.
+              포스코퓨처엠·ETF·연금 6종 수익률 + 7종목 개별 tickers, 최근 150거래일)와
+              stockAccounts(4개 계좌 현황·보유 종목별 평가), 같은 종가로 자산 평가액
+              (포스코퓨처엠 179주·DC형·연저펀·ISA·집 자금·전체 자산)을 한 번에 갱신한다.
+              장 마감(15:35) 전에는 오늘 장중 행을 제외하고 마지막 종가까지로 계산한다.
 
 공통 옵션
   --doc shared|dohyeob   대상 문서 (기본 shared). set/patch/upload 에서 사용.
@@ -81,28 +81,68 @@ DOC_PREFIX = f"projects/{PROJECT_ID}/databases/{DATABASE}/documents/"
 WIFE_PIN_FIELDS = ["wifePinHash", "wifePinSalt", "wifePinAlgo", "wifePinSetAt"]
 
 # ---------------------------------------------------------------------------
-# 보유 주식·ETF (ledger_quick.py update-stocks 전용 설정)
-#   평단가 = 2026-11-20 NH 실계좌 캡처 기준. 수량은 2026-12-03 포스코퓨처엠
-#   70주 익절 이후 잔고 기준(179주). ETF 6종은 전부 절세·연금 계좌에 있다.
-#   bucket: dc = DC형 퇴직연금, isa = 연저펀·ISA(100세연금저축 + 중개형 ISA)
-#   TIGER 미국나스닥100 27주는 DC형 25주 + 연금저축 2주로 나뉘어 있다.
+# 보유 주식·ETF — 2027-01-01 09:25 NH 나무증권 실계좌 캡처(2026-12-30 종가) 기준
+#   STOCK_ACCOUNTS 하나가 기준이다. bucket 은 dc = DC형 퇴직연금, isa = 연금·ISA
+#   (연금저축펀드 + 중개형 ISA). cost 는 취득금액 정확값(캡처 평가금액−손익),
+#   avg 는 증권사가 보여 주는 평단가(원, 표시용).
+#   2026-12-31 매수분: TIGER 미국S&P500 — 중개형 ISA 20주 + DC형 26주 신규(총 290주).
 # ---------------------------------------------------------------------------
 STOCK_TRADING_DAYS = 150
 STOCK_NAVER_COUNT = 220
 STOCK_AFTER_CLOSE_HHMM = (15, 35)
 STOCK_POSCO = {"code": "003670", "name": "포스코퓨처엠", "qty": 179, "avg": 101800}
-STOCK_ETFS = [
-    {"code": "360750", "name": "TIGER 미국S&P500", "qty": 244, "avg": 25882, "bucket": "isa"},
-    {"code": "133690", "name": "TIGER 미국나스닥100", "qty": 25, "avg": 194358, "bucket": "dc"},
-    {"code": "133690", "name": "TIGER 미국나스닥100", "qty": 2, "avg": 194358, "bucket": "isa"},
-    {"code": "0082V0", "name": "KODEX TDF2060액티브", "qty": 408, "avg": 12325, "bucket": "dc"},
-    {"code": "0041E0", "name": "KODEX 미국S&P500액티브", "qty": 250, "avg": 17522, "bucket": "dc"},
-    {"code": "0072R0", "name": "TIGER KRX금현물", "qty": 55, "avg": 12023, "bucket": "isa"},
-    {"code": "476760", "name": "ACE 미국30년국채액티브", "qty": 20, "avg": 8540, "bucket": "isa"},
+STOCK_ACCOUNTS = [
+    {
+        "key": "nh-brokerage", "name": "NH 종합매매", "type": "brokerage",
+        "cash": 93, "cashLabel": "예수금(USD)", "note": "장기 보유",
+        "holdings": [
+            {"code": "003670", "name": "포스코퓨처엠", "qty": 179, "avg": 101800, "cost": 18222227},
+        ],
+    },
+    {
+        "key": "dc", "name": "DC형 퇴직연금", "type": "pension", "rateBasis": "nav",
+        "cash": 1324388, "cashLabel": "현금성자산", "note": "장기 홀딩 · 손절 없음",
+        "holdings": [
+            {"code": "133690", "name": "TIGER 미국나스닥100", "qty": 25, "avg": 193595, "cost": 4839875, "risk": True},
+            {"code": "360750", "name": "TIGER 미국S&P500", "qty": 26, "avg": 24505, "cost": 637130, "risk": True},
+            {"code": "0041E0", "name": "KODEX 미국S&P500액티브", "qty": 250, "avg": 17522, "cost": 4380500, "risk": True},
+            {"code": "0082V0", "name": "KODEX TDF2060액티브 적격", "qty": 408, "avg": 12325, "cost": 5028600, "risk": False},
+        ],
+    },
+    {
+        "key": "pension-savings", "name": "연금저축펀드", "type": "pension",
+        "cash": 24674, "cashLabel": "예수금", "note": "장기 홀딩 · 손절 없음",
+        "holdings": [
+            {"code": "133690", "name": "TIGER 미국나스닥100", "qty": 2, "avg": 203890, "cost": 407780},
+            {"code": "360750", "name": "TIGER 미국S&P500", "qty": 244, "avg": 25882, "cost": 6315430},
+        ],
+    },
+    {
+        "key": "isa", "name": "중개형 ISA", "type": "pension",
+        "cash": 874536, "cashLabel": "현금", "note": "장기 홀딩 · 손절 없음",
+        "isa": {"openDate": "2024-06-12", "mandatoryEnd": "2027-06-12", "maturity": "9999-12-31", "yearLimit": 63938044},
+        "holdings": [
+            {"code": "0072R0", "name": "TIGER KRX금현물", "qty": 55, "avg": 12023, "cost": 661275},
+            {"code": "360750", "name": "TIGER 미국S&P500", "qty": 20, "avg": 24505, "cost": 490100},
+            {"code": "476760", "name": "ACE 미국30년국채액티브", "qty": 20, "avg": 8540, "cost": 170800},
+        ],
+    },
 ]
-# DC형·ISA 계좌 안 미투자 현금성자산 (2026-11-20 캡처 · 12-08 확인)
-STOCK_BUCKET_CASH = {"dc": 1954109, "isa": 280000}
+STOCK_ACCOUNT_CASH = {a["key"]: a["cash"] for a in STOCK_ACCOUNTS}
+# ETF·연금 6종 집계용 — STOCK_ACCOUNTS 의 포스코퓨처엠을 뺀 보유 행
+STOCK_ETFS = [
+    {"code": h["code"], "name": h["name"], "qty": h["qty"], "avg": h["avg"], "cost": h["cost"],
+     "bucket": ("dc" if a["key"] == "dc" else "isa")}
+    for a in STOCK_ACCOUNTS for h in a["holdings"] if h["code"] != STOCK_POSCO["code"]
+]
+# DC형·연금·ISA 계좌 안 미투자 현금성자산 (2026-12-30 캡처)
+STOCK_BUCKET_CASH = {
+    "dc": STOCK_ACCOUNT_CASH["dc"],
+    "isa": STOCK_ACCOUNT_CASH["pension-savings"] + STOCK_ACCOUNT_CASH["isa"],
+}
 STOCK_ETF_NAME = "ETF·연금 6종"
+STOCK_TICKER_ORDER = ["003670", "360750", "133690", "0041E0", "0082V0", "0072R0", "476760"]
+STOCK_TICKER_KIND = {"003670": "stock"}
 
 
 class UserError(Exception):
@@ -528,6 +568,79 @@ def naver_daily_closes(code: str, count: int = STOCK_NAVER_COUNT) -> dict[str, f
     return out
 
 
+def trunc2(x: float) -> float:
+    """증권사 표시처럼 소수 둘째 자리에서 자른다(0 방향 절사). 81.827→81.82, -7.748→-7.74."""
+    v = int(abs(x) * 100 + 1e-6) / 100.0
+    return -v if x < 0 else v
+
+
+def _ticker_cost_basis() -> list[dict]:
+    """종목 코드별 합산 수량·취득금액 — 7종목 티커 시리즈의 기준."""
+    out: dict[str, dict] = {}
+    for a in STOCK_ACCOUNTS:
+        for h in a["holdings"]:
+            t = out.setdefault(h["code"], {"code": h["code"], "name": h["name"], "qty": 0, "cost": 0,
+                                             "kind": STOCK_TICKER_KIND.get(h["code"], "etf")})
+            t["qty"] += h["qty"]
+            t["cost"] += h["cost"]
+    ordered = [out[c] for c in STOCK_TICKER_ORDER if c in out]
+    ordered += [t for c, t in out.items() if c not in STOCK_TICKER_ORDER]
+    return ordered
+
+
+def build_stock_tickers(closes_by_code: dict[str, dict[str, float]], dates: list[str]) -> list[dict]:
+    """7종목 개별 수익률 시리즈 — 종목별 가중 평단가(취득금액/수량) 0% 대비 %."""
+    tickers = []
+    for t in _ticker_cost_basis():
+        closes = closes_by_code[t["code"]]
+        series = [round((closes[d] * t["qty"] / t["cost"] - 1.0) * 100.0, 2) for d in dates]
+        tickers.append({
+            "code": t["code"], "name": t["name"], "kind": t["kind"],
+            "series": series, "latest": series[-1],
+        })
+    return tickers
+
+
+def build_stock_accounts(closes_by_code: dict[str, dict[str, float]], date: str) -> list[dict]:
+    """4개 계좌 현황(순자산·평가손익·수익률·현금성자산) + 보유 종목별 평가 — stockAccounts."""
+    accounts = []
+    for a in STOCK_ACCOUNTS:
+        holdings = []
+        eval_sum = cost_sum = pnl_sum = risk_sum = 0
+        has_risk = False
+        for h in a["holdings"]:
+            price = closes_by_code[h["code"]][date]
+            value = int(round(price * h["qty"]))
+            pnl = value - h["cost"]
+            holdings.append({
+                "code": h["code"], "name": h["name"], "qty": h["qty"], "avg": h["avg"],
+                "price": int(round(price)), "value": value, "pnl": pnl,
+                "pnlPct": trunc2(pnl / h["cost"] * 100.0) if h["cost"] else 0.0,
+            })
+            eval_sum += value
+            cost_sum += h["cost"]
+            pnl_sum += pnl
+            if "risk" in h:
+                has_risk = True
+                if h["risk"]:
+                    risk_sum += value
+        nav = eval_sum + a["cash"]
+        # NH 평가수익률 = 손익 ÷ 매입금액. DC형은 NH가 현금성자산까지 매입금액에 넣는다(rateBasis=nav).
+        rate_base = (nav - pnl_sum) if a.get("rateBasis") == "nav" else (eval_sum - pnl_sum)
+        out = {
+            "key": a["key"], "name": a["name"], "type": a["type"],
+            "nav": nav, "eval": eval_sum, "cash": a["cash"], "cashLabel": a["cashLabel"],
+            "pnl": pnl_sum, "pnlPct": trunc2(pnl_sum / rate_base * 100.0) if rate_base else 0.0,
+            "note": a["note"], "holdings": holdings,
+        }
+        if has_risk:
+            out["riskPct"] = round(risk_sum / nav * 100.0, 2) if nav else 0.0
+        if a.get("isa"):
+            out["isa"] = dict(a["isa"])
+        accounts.append(out)
+    return accounts
+
+
 def build_stock_chart(closes_by_code: dict[str, dict[str, float]], now: datetime) -> dict:
     """공통 거래일 최근 150일의 평단가 0% 대비 수익률(%) 시리즈를 만든다."""
     drop_today = None
@@ -543,7 +656,7 @@ def build_stock_chart(closes_by_code: dict[str, dict[str, float]], now: datetime
     dates = common[-STOCK_TRADING_DAYS:]
     posco_avg = float(STOCK_POSCO["avg"])
     posco = [round((closes_by_code[STOCK_POSCO["code"]][d] / posco_avg - 1.0) * 100.0, 2) for d in dates]
-    etf_cost = sum(float(e["qty"]) * float(e["avg"]) for e in STOCK_ETFS)
+    etf_cost = sum(float(e["cost"]) for e in STOCK_ETFS)
     etf = []
     for d in dates:
         val = sum(closes_by_code[e["code"]][d] * float(e["qty"]) for e in STOCK_ETFS)
@@ -558,22 +671,31 @@ def build_stock_chart(closes_by_code: dict[str, dict[str, float]], now: datetime
         "posco": posco,
         "etf": etf,
         "latest": {"posco": posco[-1], "etf": etf[-1]},
+        "tickers": build_stock_tickers(closes_by_code, dates),
     }
 
 
 def stock_valuation(closes_by_code: dict[str, dict[str, float]], date: str) -> dict:
+    accounts = build_stock_accounts(closes_by_code, date)
+    by_key = {a["key"]: a for a in accounts}
     posco_val = int(round(closes_by_code[STOCK_POSCO["code"]][date] * STOCK_POSCO["qty"]))
-    bucket = {"dc": 0.0, "isa": 0.0}
-    for e in STOCK_ETFS:
-        bucket[e["bucket"]] += closes_by_code[e["code"]][date] * float(e["qty"])
-    etf_total = int(round(bucket["dc"] + bucket["isa"]))
+    etf_total = by_key["dc"]["eval"] + by_key["pension-savings"]["eval"] + by_key["isa"]["eval"]
     return {
         "stock": posco_val,
-        "dc": int(round(bucket["dc"] + STOCK_BUCKET_CASH["dc"])),
-        "isa": int(round(bucket["isa"] + STOCK_BUCKET_CASH["isa"])),
+        "dc": by_key["dc"]["nav"],
+        "isa": by_key["pension-savings"]["nav"] + by_key["isa"]["nav"],
         "etf_total": etf_total,
         "posco_close": closes_by_code[STOCK_POSCO["code"]][date],
+        "accounts": accounts,
     }
+
+
+def housing_history_with_current(history, housing_amt: int, now: datetime):
+    """현재 달이 마지막 실측 항목이면 housing.current 와 같은 값(만원)으로 맞춘다."""
+    hist = copy.deepcopy(history or [])
+    if hist and str(hist[-1].get("month")) == now.strftime("%y.%m"):
+        hist[-1]["actual"] = int(round(housing_amt / 10000.0))
+    return hist
 
 
 def cmd_update_stocks(args):
@@ -613,16 +735,23 @@ def cmd_update_stocks(args):
 
     updates = {
         "stockChart": chart,
+        "stockAccounts": val["accounts"],
         "assets.items": items,
         "assets.groups": groups,
         "assets.total": total,
         "accounts": accounts,
         "housing.current": housing_amt,
     }
+    housing = data.get("housing") or {}
+    hist = housing_history_with_current(housing.get("history"), housing_amt, now)
+    if hist != (housing.get("history") or []):
+        updates["housing.history"] = hist
     print(f"기준일 {chart['asOf']} 종가 (거래일 {len(chart['dates'])}일 · {chart['startDate']} ~ {chart['asOf']})")
     print(f"포스코퓨처엠 {val['posco_close']:,.0f}원 × {STOCK_POSCO['qty']}주 = {val['stock']:,}원 · 평단가 대비 {chart['latest']['posco']:+.2f}%")
     print(f"ETF·연금 6종 평가 {val['etf_total']:,}원 · 평단가 대비 {chart['latest']['etf']:+.2f}% "
           f"(DC형 {val['dc']:,} + 연금·ISA {val['isa']:,})")
+    for a in val["accounts"]:
+        print(f"  {a['name']}: 순자산 {a['nav']:,}원 · 손익 {a['pnl']:+,}원 ({a['pnlPct']:+.2f}%) · {a['cashLabel']} {a['cash']:,}원")
     print(f"집 자금 {housing_amt:,}원 · 전체 자산 {total:,}원")
     return apply_path_updates(args, updates, f"update-stocks {chart['asOf']}")
 

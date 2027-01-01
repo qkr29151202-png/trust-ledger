@@ -98,11 +98,19 @@ def _synth_stock_chart():
     n = len(ds)
     posco = [round(10 + 30 * i / (n - 1) + (2 if i % 7 == 0 else 0), 2) for i in range(n)]
     etf = [round(4 - 16 * i / (n - 1), 2) for i in range(n)]
+    tickers = []
+    tnames = ['테스트 종목 A', '테스트 종목 B', '테스트 종목 C', '테스트 종목 D', '테스트 종목 E', '테스트 종목 F', '테스트 종목 G']
+    for ti, nm in enumerate(tnames):
+        code = 'TST%02d' % (ti + 1)
+        series = [round((ti + 1) * 6 - (ti + 1) * 9.0 * j / (n - 1) + (1.5 if j % 6 == 0 else 0), 2) for j in range(n)]
+        tickers.append({'code': code, 'name': nm, 'kind': 'stock' if ti == 0 else 'etf',
+                        'series': series, 'latest': series[-1]})
     return {
         'asOf': ds[-1], 'startDate': ds[0], 'endDate': ds[-1], 'source': '테스트 일봉',
         'names': {'posco': '포스코퓨처엠', 'etf': 'ETF·연금 6종'},
         'dates': ds, 'posco': posco, 'etf': etf,
         'latest': {'posco': posco[-1], 'etf': etf[-1]},
+        'tickers': tickers,
     }
 
 
@@ -115,6 +123,29 @@ SHARED = {
         'periodNote': '1/1~19 원장 기준 · 1/20 확정 분류 반영', 'note': '합성 데이터로 동작 확인',
     },
     'stockChart': _synth_stock_chart(),
+    'stockAccounts': [
+        {'key': 'test-broker', 'name': '테스트 증권 종합매매', 'type': 'brokerage',
+         'nav': 20000100, 'eval': 20000000, 'cash': 100, 'cashLabel': '예수금(USD)',
+         'pnl': 5000000, 'pnlPct': 33.33, 'note': '장기 보유',
+         'holdings': [{'code': 'TST01', 'name': '테스트 종목 A', 'qty': 100, 'avg': 150000, 'price': 200000,
+                       'value': 20000000, 'pnl': 5000000, 'pnlPct': 33.33}]},
+        {'key': 'test-dc', 'name': '테스트 퇴직연금', 'type': 'pension',
+         'nav': 6000000, 'eval': 5000000, 'cash': 1000000, 'cashLabel': '현금성자산',
+         'pnl': -1000000, 'pnlPct': -16.66, 'note': '장기 홀딩 · 손절 없음', 'riskPct': 60.0,
+         'holdings': [{'code': 'TST02', 'name': '테스트 종목 B', 'qty': 50, 'avg': 120000, 'price': 100000,
+                       'value': 5000000, 'pnl': -1000000, 'pnlPct': -16.66}]},
+        {'key': 'test-pension', 'name': '테스트 연금저축', 'type': 'pension',
+         'nav': 3000000, 'eval': 2990000, 'cash': 10000, 'cashLabel': '예수금',
+         'pnl': -10000, 'pnlPct': -0.33, 'note': '장기 홀딩 · 손절 없음',
+         'holdings': [{'code': 'TST03', 'name': '테스트 종목 C', 'qty': 10, 'avg': 300000, 'price': 299000,
+                       'value': 2990000, 'pnl': -10000, 'pnlPct': -0.33}]},
+        {'key': 'test-isa', 'name': '테스트 ISA', 'type': 'pension',
+         'nav': 1000000, 'eval': 900000, 'cash': 100000, 'cashLabel': '현금',
+         'pnl': -100000, 'pnlPct': -10.0, 'note': '장기 홀딩 · 손절 없음',
+         'isa': {'openDate': '2024-01-02', 'mandatoryEnd': '2027-01-02', 'maturity': '9999-12-31', 'yearLimit': 12345678},
+         'holdings': [{'code': 'TST04', 'name': '테스트 종목 D', 'qty': 90, 'avg': 11111, 'price': 10000,
+                       'value': 900000, 'pnl': -100000, 'pnlPct': -10.0}]},
+    ],
     'jointVariable': {
         'budget': 800000, 'used': 400000, 'day': 19,
         'dailyCumMan': [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 40],
@@ -385,6 +416,10 @@ with sync_playwright() as p:
           all(x not in src for x in ['9123335', '9,123,335', '5906826', '5,906,826', '3216509', '3,216,509',
                                      '8610000', '8,610,000', '3492815', '3,492,815', '1272222', '1141789'])
           and 'monthlyClosings' in src and 'closingCardHtml' in src and 'renderClosingChart' in src)
+    check('S8 월·목표연도 하드코딩 0: 12월/12/1~/2028년 문자열 없음 · meta.month 기반 monthNo() 사용',
+          all(x not in src for x in ['12월', '12/1~', '2028년'])
+          and 'function monthNo' in src and 'monthNo()' in src and 'monthNo()' in src.split('function monthNo')[1]
+          and 'stockAccounts' in src and 'sc.tickers' in src)
 
     fake = FakeFirestore()
     ctx = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2,
@@ -484,6 +519,11 @@ with sync_playwright() as p:
           and page.locator('#card-card-progress .card-sub').inner_text().strip() == '1/1~19 기준'
           and page.locator('#card-card-progress details.cp-more').count() == 3
           and not page.locator('#card-card-progress .cp-note').first.is_visible(), csum[:200])
+    check('B2b 월 문구는 meta.month(2027-01) 기반: 1월 카드별 실적 현황 · 1월 공동 지출 · 1/1~19',
+          '1월 카드별 실적 현황' in csum
+          and '1월 공동 지출' in page.inner_text('#card-tx')
+          and '1/1~19' in page.inner_text('#card-joint-donut')
+          and '12월' not in page.inner_text('#panel-cards'))
     page.click('#card-card-progress details.cp-more >> nth=0 >> summary')
     page.wait_for_timeout(150)
     check('B3 내역 토글: 누르면 원래 note 펼침 · 다시 누르면 접힘',
@@ -591,6 +631,55 @@ with sync_playwright() as p:
     htip2 = page.inner_text('#chart-housing .chart-tip')
     check('C6c 추세선 툴팁(미래 예상 월 · 금액)',
           bool(re.search(r'\d{2}\.\d{2} · \d+개월 후', htip2)) and '예상 (월 100만)' in htip2, htip2)
+    sa = page.inner_text('#card-stock-accounts') if page.locator('#card-stock-accounts').count() else ''
+    check('C7 주식 계좌별 현황: 4계좌 카드 · 순자산/평가손익/수익률/현금성자산 · 종목별 주수·평단·현재가·평가액·수익률',
+          page.locator('#card-stock-accounts .sa-card').count() == 4
+          and all(x in sa for x in ['테스트 증권 종합매매', '테스트 퇴직연금', '테스트 연금저축', '테스트 ISA'])
+          and '20,000,100원' in sa and '+5,000,000원' in sa and '+33.33%' in sa
+          and '1,000,000원' in sa and '위험자산비율' in sa and '60.00%' in sa
+          and '100주' in sa and '평단 150,000원' in sa and '현재가 200,000원' in sa and '20,000,000원' in sa, sa[:260])
+    check('C8 계좌 배지: 연금 3계좌 "장기 홀딩 · 손절 없음" · ISA 가입/의무가입 종료/만기(무기한)/올해 납입가능 한도',
+          sa.count('장기 홀딩 · 손절 없음') == 3
+          and '가입 2024.01.02' in sa and '의무가입 종료 2027.01.02' in sa and '만기 9999.12.31(무기한)' in sa
+          and '올해 납입가능 한도 12,345,678원' in sa, sa[-300:])
+    page.locator('#card-stock-accounts').screenshot(path=os.path.join(SHOTS, 'test_stock_accounts.png'))
+    check('C9 종목 칩: 전체 비교 + 7종목 · 가로 스크롤 · 기본 전체 비교(2줄)',
+          page.locator('#stock-tickers .ticker-chip').count() == 8
+          and page.locator('#stock-tickers .ticker-chip[aria-pressed="true"]').inner_text() == '전체 비교'
+          and page.locator('#stock-tickers .ticker-chip').nth(1).inner_text().strip() == '테스트 종목 A'
+          and 'overflow-x: auto' in src)
+    page.click('#stock-tickers .ticker-chip[data-ticker="TST02"]')
+    page.wait_for_timeout(150)
+    check('C10 종목 칩 선택: 개별 추이 굵은 선 + 전체 2줄 참고선 · 범례에 종목명',
+          page.locator('#chart-stock svg path.stock-line').count() == 3
+          and page.locator('#chart-stock svg path.stock-line.focus').count() == 1
+          and page.locator('#chart-stock svg path.stock-line.ref').count() == 2
+          and page.locator('#stock-tickers .ticker-chip[aria-pressed="true"]').get_attribute('data-ticker') == 'TST02'
+          and '테스트 종목 B' in page.inner_text('#chart-stock .chart-legend'))
+    page.locator('#card-stock-chart').screenshot(path=os.path.join(SHOTS, 'test_stock_chart_ticker.png'))
+    sbox = page.locator('#chart-stock svg').bounding_box()
+    page.mouse.move(sbox['x'] + sbox['width'] * 0.5, sbox['y'] + sbox['height'] * 0.5)
+    page.wait_for_timeout(120)
+    stip = page.inner_text('#chart-stock .chart-tip')
+    check('C11 종목 선택 툴팁: 날짜 + 선택 종목 + 전체 2줄 % 3개',
+          page.locator('#chart-stock .chart-tip.show').count() == 1 and '테스트 종목 B' in stip
+          and stip.count('%') >= 3 and '포스코퓨처엠' in stip, stip)
+    page.click('#stock-tickers .ticker-chip[data-ticker="all"]')
+    page.wait_for_timeout(120)
+    check('C11b 전체 비교 복귀: 2줄 차트 · focus 없음',
+          page.locator('#chart-stock svg path.stock-line').count() == 2
+          and page.locator('#chart-stock svg path.stock-line.focus').count() == 0)
+    page.click('#stock-tickers .ticker-chip[data-ticker="TST01"]')
+    page.wait_for_timeout(120)
+    lg1 = page.inner_text('#chart-stock .chart-legend')
+    check('C11b2 주식(kind=stock) 종목 선택: 전체 포스코 참고선 중복 제거 → focus + ETF 참고선 2줄',
+          page.locator('#chart-stock svg path.stock-line').count() == 2
+          and page.locator('#chart-stock svg path.stock-line.focus').count() == 1
+          and page.locator('#chart-stock svg path.stock-line.ref').count() == 1
+          and '테스트 종목 A' in lg1 and 'ETF·연금 6종' in lg1 and '포스코퓨처엠' not in lg1, lg1)
+    page.click('#stock-tickers .ticker-chip[data-ticker="all"]')
+    page.wait_for_timeout(120)
+    check('C11c 자산 탭 넘침 0 (계좌별 카드·종목 칩 포함)', overflow(page) == 0)
     page.click('#tab-allowance')
     page.wait_for_timeout(200)
     check('D1 내 용돈: 75.0% · 도넛 2조각 · 점심 12,000원', '75.0%' in page.inner_text('#panel-allowance')
